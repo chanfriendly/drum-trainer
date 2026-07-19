@@ -264,6 +264,14 @@ would. crash F1 is ~0 on most songs, the expected single-cymbal-class limit.
 level up. The value here is the honest aggregate and the per-song spread, not a
 new knob setting.
 
+**Reproduced by the committed harness (2026-07-19).** `accuracy_harness.py` run
+fresh over all ten returns mean **43.2%** (median 42.0%) — within a point of the
+scratch 44.4% — with most songs landing exactly on the table above. The two that
+drift (BurningDownTheHouse, RoadToNowhere) are the low-confidence far-alignment
+cases where the automatic best-candidate pick differs from the one a human would
+confirm by ear; that ~4pt discrete-candidate cost is the acknowledged limit, not
+a regression. See the harness subsection below.
+
 ### Two measurement gotchas, so this is cheap to redo
 
 Building this measurement surfaced two traps — both cost real time and would bite

@@ -242,9 +242,11 @@ practice-groove kit is pleasant to drum against.
       RENDERER's `analyzeAlignment` (via vite-node, on the MIX), scores note-vs-note
       with `transcribe_eval`'s Hungarian matcher, and prints per-song + mean/median
       F1. Both documented gotchas enforced in code (ref must carry `bpm`; align on
-      the mix, not the demucs stem). Verified by REPRODUCTION: Hypnotize 73.1%,
-      oracle 55.1%, Footloose 7.9% — matching the throwaway-scratch numbers.
-      `--reuse` makes scoring-only iteration ~5s. type-check clean, 93 tests pass.
+      the mix, not the demucs stem). Verified by REPRODUCTION across all ten
+      human-charted songs: mean 43.2% / median 42.0% vs the scratch run's 44.4% /
+      44.8%, most songs landing exactly (the two movers are the low-confidence
+      far-alignment cases). Oracle 55.1% as a clean control. `--reuse` makes
+      scoring-only iteration ~5s. type-check clean, 93 tests pass.
 - [x] 2026-07-19 — Verified the **Fadr drum stem is sample-aligned with the
       full mix** (cross-correlation: 0.00ms lag, sharp peak, identical length).
       This was load-bearing: gameplay plays the mix while Sync now analyses the

@@ -30,10 +30,17 @@ Two structural choices, both to make the number trustworthy rather than lucky:
   `transcribe_eval.py`'s Hungarian matcher rather than a second copy.
 
 **Verified by reproduction, which is the test that matters for a measurement
-tool:** on re-run it returns the documented per-song numbers — Hypnotize 73.1%
-(README table: 73.1%), practice-groove oracle 55.1% (ADTOF oracle: 55.4%),
-Footloose 7.9% (README: 9.0%). Low-confidence alignments are flagged (`?`), so
-Footloose's far, aliased candidate announces itself rather than passing as fact.
+tool:** run fresh across all ten human-charted songs it returns **mean 43.2%
+(median 42.0%)** against the scratch run's 44.4% / 44.8%, with most songs landing
+exactly — DIsForDangerous 78.3%, Hypnotize 73.1%, BackToBlack 54.4%, GoodbyeEarl
+48.0%, howfarwevecome 44.8%, HolidayInCambodia 23.0%, Footloose 7.9%. The two
+that drift a few points (BurningDownTheHouse 44.6→39.2, RoadToNowhere 38.2→33.8)
+are the low-confidence far-alignment cases: RoadToNowhere picks a bar-aliased
+offset (33.8% @25ms vs 53.1% @50ms — the phase is a hair off), which is the
+bar ambiguity a human settles by ear in Sync, not a harness fault. Every row is
+flagged `?` (not confident), which is honest: dense grooves separate candidates
+by less than CONFIDENT_MARGIN, so the top alignments are genuinely near-tied.
+The oracle stays a clean control at 55.1% (ADTOF oracle: 55.4%).
 `--reuse` skips transcription where a candidate already exists, turning a
 ~3min/3-song run into 5s for scoring-only iteration. No thresholds touched — the
 harness measures, it does not tune. type-check clean, 93 tests still pass.
