@@ -5,6 +5,43 @@ Most recent first.
 
 ---
 
+### 2026-07-19: the multi-song accuracy harness is committed (`accuracy_harness.py`)
+
+The ~44% measurement below was done in throwaway scratch and took four attempts
+(see the confound list). That method is now a committed harness:
+`scripts/eval/accuracy_harness.py` takes a folder of `{audio, human .mid}` pairs,
+runs each through the full app pipeline (demucs → ADTOF on the mix → gate →
+crash 0.55), aligns the human chart to the recording, scores note-vs-note, and
+reports per-song + mean/median F1. So a new ground-truth pair now sharpens the
+aggregate with one command instead of a rebuild.
+
+Two structural choices, both to make the number trustworthy rather than lucky:
+
+- **Alignment is the shipping aligner, run for real, not a reimplementation.**
+  `align_bridge.ts` imports the renderer's `analyzeAlignment` and runs it under
+  vite-node over ffmpeg-decoded audio — the pure `alignment.ts` can run outside
+  Electron precisely because it's pure. It takes the best bar/beat candidate
+  (what a human picks in Sync). This deliberately avoids `transcribe_eval.py
+  --auto-align`, the older pre-phase-lock aligner whose F1 is alignment luck.
+- **The two documented gotchas are enforced in code.** Reference JSON comes from
+  `dump-notes.mjs` (always carries `bpm`) and the bridge refuses a ref without
+  one instead of scoring a misaligned pair; alignment is computed on the **mix**,
+  never a demucs stem (those carry a ~23ms offset). Scoring reuses
+  `transcribe_eval.py`'s Hungarian matcher rather than a second copy.
+
+**Verified by reproduction, which is the test that matters for a measurement
+tool:** on re-run it returns the documented per-song numbers — Hypnotize 73.1%
+(README table: 73.1%), practice-groove oracle 55.1% (ADTOF oracle: 55.4%),
+Footloose 7.9% (README: 9.0%). Low-confidence alignments are flagged (`?`), so
+Footloose's far, aliased candidate announces itself rather than passing as fact.
+`--reuse` skips transcription where a candidate already exists, turning a
+~3min/3-song run into 5s for scoring-only iteration. No thresholds touched — the
+harness measures, it does not tune. type-check clean, 93 tests still pass.
+
+Not run in CI: it needs the `.venv-adt` toolchain and a pairs folder, so it is a
+hand-run tool like the rest of `scripts/eval/`, not an `npm` script (advertising
+a command that can't run on a clean checkout is worse than none).
+
 ### 2026-07-19: ten ground-truth songs — the real accuracy is ~44%, not 70%
 
 The user supplied ten songs with genuine human drum MIDIs (Talking Heads,

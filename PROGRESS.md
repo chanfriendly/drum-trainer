@@ -1,7 +1,7 @@
 # Progress
 
 > Read this before doing anything else. Update it before you stop.
-> Last updated: 2026-07-19
+> Last updated: 2026-07-19 (committed the multi-song accuracy harness)
 
 ## Current status
 
@@ -235,6 +235,16 @@ practice-groove kit is pleasant to drum against.
       hand-tuned constant was half-size on Retina (11px labels → 5.5 CSS px).
       Presented as a design complaint, was a scaling bug. Lane labels also
       moved to coloured chips under the hit line. Verified by screenshot.
+- [x] 2026-07-19 — **Committed the multi-song accuracy harness**
+      (`scripts/eval/accuracy_harness.py` + `align_bridge.ts`). Given a folder of
+      `{audio, human .mid}` pairs (subfolder-per-song or flat shared-basename), it
+      runs the full pipeline, aligns each human chart to its recording with the
+      RENDERER's `analyzeAlignment` (via vite-node, on the MIX), scores note-vs-note
+      with `transcribe_eval`'s Hungarian matcher, and prints per-song + mean/median
+      F1. Both documented gotchas enforced in code (ref must carry `bpm`; align on
+      the mix, not the demucs stem). Verified by REPRODUCTION: Hypnotize 73.1%,
+      oracle 55.1%, Footloose 7.9% — matching the throwaway-scratch numbers.
+      `--reuse` makes scoring-only iteration ~5s. type-check clean, 93 tests pass.
 - [x] 2026-07-19 — Verified the **Fadr drum stem is sample-aligned with the
       full mix** (cross-correlation: 0.00ms lag, sharp peak, identical length).
       This was load-bearing: gameplay plays the mix while Sync now analyses the
@@ -259,20 +269,16 @@ Prioritised. The top item is the real project now.
    FLAC as audio, attach the drum stem in Sync, play. Remaining question is
    unchanged: are the hi-hats "sparse but fair" or "broken"? Do not judge on
    Hounds of Love — still 67% toms, a known-bad case.
-3. **Build a reusable multi-song accuracy harness.** Accuracy is no longer
-   unmeasured — 2026-07-19 measured **~44% mean F1 across ten human-charted
-   songs** (range 9–78%; Red's 70% was optimistic — see CHANGELOG and
-   `scripts/eval/README.md`). But that measurement was done in throwaway
-   scratch, and it took four attempts because of two confounds now documented
-   in the eval README: the reference JSON must carry `bpm`, and alignment for
-   scoring must use the MIX (demucs stems carry a ~23ms offset). The durable
-   task is a committed harness that, given a folder of `{mp3, human.mid}` pairs,
-   runs the pipeline and reports per-song + mean F1 using the RENDERER aligner
-   (not `transcribe_eval --auto-align`, which is the old pre-fix aligner and
-   gives alignment-luck-dominated numbers). The method that reproduced the Red
-   control: renderer `analyzeAlignment` on the mix → best bar/beat candidate →
-   Hungarian F1 note-vs-note. Do NOT re-tune thresholds on the current ten —
-   that overfits one level up.
+3. **Keep dropping ground-truth pairs into the harness.** The harness itself is
+   built and committed (`scripts/eval/accuracy_harness.py`); the ongoing task is
+   feeding it. Drop each new `{audio, human .mid}` into a named subfolder and
+   re-run — every pair sharpens the ~44% aggregate and its 9–78% spread. Once
+   there are enough pairs to bucket by genre, the spread would justify **per-genre
+   threshold tuning** that a single sample cannot (a metal kit and a jazz brush
+   kit want different cymbal thresholds) — but only with held-out songs per genre,
+   never by fitting the songs in hand. Free {audio + human drum MIDI} pairs are
+   scarce and licensing-sensitive, so the practical source is still the user
+   dropping files in; none of it is committed (copyright rule unchanged).
 4. **Collapse simultaneous same-lane notes in gameplay.** Mapping Red's
    tambourine to hi-hat creates 29 timestamps carrying two notes in one lane,
    and a lane can only be struck once at an instant — so one of each pair is a

@@ -9,3 +9,5 @@ logs/
 *.tsbuildinfo
 .venv-adt/
 .scratch/
+__pycache__/
+*.pyc
