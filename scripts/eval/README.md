@@ -264,6 +264,14 @@ would. crash F1 is ~0 on most songs, the expected single-cymbal-class limit.
 level up. The value here is the honest aggregate and the per-song spread, not a
 new knob setting.
 
+**Reproduced by the committed harness (2026-07-19).** `accuracy_harness.py` run
+fresh over all ten returns mean **43.2%** (median 42.0%) — within a point of the
+scratch 44.4% — with most songs landing exactly on the table above. The two that
+drift (BurningDownTheHouse, RoadToNowhere) are the low-confidence far-alignment
+cases where the automatic best-candidate pick differs from the one a human would
+confirm by ear; that ~4pt discrete-candidate cost is the acknowledged limit, not
+a regression. See the harness subsection below.
+
 ### Two measurement gotchas, so this is cheap to redo
 
 Building this measurement surfaced two traps — both cost real time and would bite
@@ -283,8 +291,40 @@ Also note: `transcribe_eval.py --auto-align` uses this directory's OWN aligner,
 which predates the renderer's phase-lock fix and is materially worse. Its F1 is
 dominated by alignment luck (the raw batch scored the same songs 7–78% with wild
 swings). For a trustworthy number, align with the renderer estimator and score
-note-vs-note. A proper multi-song harness that does this end-to-end is worth
-building now that ground-truth pairs exist — see PROGRESS.
+note-vs-note.
+
+### The committed harness (2026-07-19) — `accuracy_harness.py`
+
+That measurement is no longer throwaway. `scripts/eval/accuracy_harness.py`
+does the whole thing end-to-end over a folder of `{audio, human .mid}` pairs:
+
+```bash
+# each song is a subfolder holding one audio + one human .mid …
+#   PAIRS/Footloose/anything.mp3 + anything.mid
+# … or a flat folder paired by shared basename (PAIRS/Footloose.mp3 + .mid)
+.venv-adt/bin/python scripts/eval/accuracy_harness.py PAIRS_DIR --json out.json
+
+# iterate on scoring without re-paying ~1 min/song of transcription:
+.venv-adt/bin/python scripts/eval/accuracy_harness.py PAIRS_DIR --work W --reuse
+```
+
+Per song it runs the full app pipeline (demucs → ADTOF on the mix → gate →
+crash 0.55), aligns the human chart to the recording, and scores it, printing
+per-song F1 (@25 and @50ms) with kick/snare/hihat breakdown, plus mean and
+median. It encodes both gotchas above so they can't silently reappear:
+
+- alignment uses the **renderer's** `analyzeAlignment` (via `align_bridge.ts`
+  under vite-node — the shipping aligner, not `--auto-align`), on the **mix**;
+- the reference is dumped with `dump-notes.mjs`, which always carries `bpm`, and
+  the bridge **refuses** a ref without one rather than scoring a misaligned pair.
+
+It reproduces the documented per-song numbers on re-run — Hypnotize 73.1%,
+practice-groove oracle 55.1%, Footloose 7.9% — which is the point: a committed
+harness that gives the same answer twice, so a new pair sharpens the aggregate
+instead of resetting it. Run it against BOTH the oracle (clean, known truth) and
+real recordings; the gap between them is still the finding. **Do not re-tune
+thresholds against whatever songs are in the folder** — same overfitting, one
+level up. Add pairs; don't fit to them.
 
 ## The superseded plan: stop classifying, separate instead
 

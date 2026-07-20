@@ -630,3 +630,198 @@ function residualFor(
   const residualMs = residuals.length ? Math.max(...residuals) : 0;
   return { residualMs, breathes: residualMs > 25 };
 }
+
+// ── Transcription-corroborated alignment ──────────────────────────────
+//
+// The onset aligner correlates a chart against AUDIO ENERGY, so it can only ever
+// know "the groove sits here" — it cannot tell one bar of a repeating groove from
+// the next, which is why `analyzeAlignment` ranks candidates and asks a human to
+// settle the bar (see its docstring, and CLAUDE.md → Auto-alignment).
+//
+// A drum TRANSCRIPTION breaks that tie. Matching the human chart against the
+// transcribed notes is a note-vs-note comparison in AUDIO TIME, so the song's
+// actual structure — where fills and breaks fall — is in the signal, and the
+// correct bar wins outright where every bar looked alike to the correlator. This
+// is the same method that pinned Red to −1501ms by hand.
+//
+// It is not a silver bullet: a highly repetitive song aliases here too, and a
+// poor transcription matches nothing. So corroboration is CONSERVATIVE — it
+// speaks up only when the symbolic match is both strong AND lands on an
+// alignment the onset aligner also supports, and stays silent otherwise. Silence
+// means "fall back to the human-in-Sync flow", never "guess".
+
+/**
+ * Match rate a symbolic alignment must clear to be trusted at all. Below this
+ * the transcription is too poor to describe the same performance as the chart,
+ * so even an agreement is coincidence. A backstop; the primary gate is agreement
+ * below. Measured: genuine pairs score 0.66–0.95, the ambiguous ones 0.22–0.56.
+ */
+const CORROBORATION_MATCH_FLOOR = 0.6;
+
+/**
+ * How close the onset winner and the symbolic best must land, in BEATS, to count
+ * as agreement — the heart of corroboration.
+ *
+ * Two independent signals — audio energy and note identity — coinciding on the
+ * same offset is what resolves the bar; the odds of both aliasing to the SAME
+ * wrong bar are low. A margin-over-the-next-bar test does NOT work here: a
+ * repetitive groove matches nearly as well one bar over, so every genuine pair
+ * has a small margin (D Is for Dangerous agrees to 2ms at 90% yet its margin is
+ * tiny). Measured, the split is stark: the alignable songs agree within ~15ms,
+ * the rest disagree by seconds — so this threshold is not delicate.
+ */
+const CORROBORATION_AGREEMENT_BEATS = 0.6;
+
+export interface SymbolicMatch {
+  offsetMs: number;
+  tempoScale: number;
+  /** Share of chart notes landing within tolerance of a transcribed note. */
+  matchRate: number;
+  /** matchRate lead over the best offset at least one bar away. */
+  margin: number;
+}
+
+/** Chart notes (shifted, sorted) landing within `tol` of some ref time. */
+function countMatches(shifted: number[], ref: number[], tol: number): number {
+  if (shifted.length === 0 || ref.length === 0) return 0;
+  let hits = 0;
+  let j = 0;
+  for (const t of shifted) {
+    while (j + 1 < ref.length && Math.abs(ref[j + 1] - t) <= Math.abs(ref[j] - t)) j++;
+    if (Math.abs(ref[j] - t) <= tol) hits++;
+  }
+  return hits;
+}
+
+/**
+ * Best constant offset aligning the chart to the transcription, at a FIXED tempo
+ * scale (the onset aligner recovers scale reliably; only the offset's bar is in
+ * doubt). Reports how far it beats the best bar-shifted alternative, which is the
+ * confidence that matters — a lead means the structure disambiguated the bar.
+ */
+export function symbolicAlignment(
+  chartTimes: number[],
+  refTimes: number[],
+  tempoScale: number,
+  options: {
+    bpm: number;
+    beatsPerBar?: number;
+    minOffsetSec?: number;
+    maxOffsetSec?: number;
+    toleranceSec?: number;
+  },
+): SymbolicMatch {
+  const { bpm, beatsPerBar = 4, minOffsetSec = -6, maxOffsetSec = 16, toleranceSec = 0.025 } =
+    options;
+  const scaled = chartTimes.map((t) => t * tempoScale).sort((a, b) => a - b);
+  const ref = [...refTimes].sort((a, b) => a - b);
+  if (scaled.length === 0 || ref.length === 0) {
+    return { offsetMs: 0, tempoScale, matchRate: 0, margin: 0 };
+  }
+
+  const stepSec = toleranceSec / 2; // fine enough that phase isn't the limit
+  const rateAt = (offsetSec: number): number =>
+    countMatches(
+      scaled.map((t) => t + offsetSec),
+      ref,
+      toleranceSec,
+    ) / scaled.length;
+
+  let best = { offsetSec: 0, rate: -1 };
+  const grid: { offsetSec: number; rate: number }[] = [];
+  for (let off = minOffsetSec; off <= maxOffsetSec; off += stepSec) {
+    const rate = rateAt(off);
+    grid.push({ offsetSec: off, rate });
+    if (rate > best.rate) best = { offsetSec: off, rate };
+  }
+
+  // Margin: the best rate at least one bar away from the winner. A repetitive
+  // groove scores nearly as high one bar over; a song with structure does not.
+  const barSec = (beatsPerBar * 60) / bpm;
+  let alt = 0;
+  for (const g of grid) {
+    if (Math.abs(g.offsetSec - best.offsetSec) >= barSec && g.rate > alt) alt = g.rate;
+  }
+
+  return {
+    offsetMs: best.offsetSec * 1000,
+    tempoScale,
+    matchRate: best.rate,
+    margin: best.rate - alt,
+  };
+}
+
+export interface CorroboratedAlignment {
+  offsetMs: number;
+  tempoScale: number;
+  /** True only when the symbolic match is strong AND onset-supported. */
+  corroborated: boolean;
+  /** Symbolic match rate at the chosen offset — the headline confidence. */
+  matchRate: number;
+  /** For diagnostics: where each method landed, ms. */
+  onsetOffsetMs: number;
+  symbolicOffsetMs: number;
+}
+
+/**
+ * Combine the onset aligner and a drum transcription into one alignment, and say
+ * whether it is trustworthy enough to apply without a human ear.
+ *
+ * The onset aligner supplies the reliable tempo scale and the set of bars worth
+ * considering; the transcription picks which of those bars is right. It counts as
+ * corroborated only when all three hold:
+ *   1. the onset winner and the symbolic best land on the SAME offset (within
+ *      `CORROBORATION_AGREEMENT_BEATS`) — two independent signals agreeing is
+ *      what settles the bar; and
+ *   2. the symbolic match is strong (`matchRate` ≥ floor) — a backstop against
+ *      two methods coinciding on a low-confidence offset by chance.
+ * Otherwise `corroborated` is false and the onset winner is returned unchanged,
+ * for the human-in-Sync flow to handle exactly as before.
+ *
+ * When corroborated, the SYMBOLIC offset is applied — note-vs-note matching
+ * places the offset more precisely than energy correlation — with the onset
+ * aligner's tempo scale, which it recovers reliably.
+ */
+export function corroborateAlignment(
+  env: OnsetEnvelope,
+  chart: { time: number; midiNote: number }[],
+  transcriptionTimes: number[],
+  options: { bpm?: number | null; beatsPerBar?: number } = {},
+): CorroboratedAlignment {
+  const { bpm, beatsPerBar = 4 } = options;
+  const onset = analyzeAlignment(env, chart, { bpm, beatsPerBar });
+  const winner = onset.candidates[0];
+
+  // No tempo, no bar to reason about, and no way to enumerate alternatives — the
+  // transcription can't corroborate what it can't frame. Defer to onset.
+  if (!bpm || transcriptionTimes.length === 0 || chart.length === 0) {
+    return {
+      offsetMs: winner.offsetMs,
+      tempoScale: winner.tempoScale,
+      corroborated: false,
+      matchRate: 0,
+      onsetOffsetMs: winner.offsetMs,
+      symbolicOffsetMs: winner.offsetMs,
+    };
+  }
+
+  const sym = symbolicAlignment(
+    chart.map((n) => n.time),
+    transcriptionTimes,
+    winner.tempoScale,
+    { bpm, beatsPerBar },
+  );
+
+  const agreementMs = (60 / bpm) * 1000 * CORROBORATION_AGREEMENT_BEATS;
+  const agrees = Math.abs(winner.offsetMs - sym.offsetMs) < agreementMs;
+  const corroborated = agrees && sym.matchRate >= CORROBORATION_MATCH_FLOOR;
+
+  return {
+    offsetMs: corroborated ? sym.offsetMs : winner.offsetMs,
+    tempoScale: winner.tempoScale,
+    corroborated,
+    matchRate: sym.matchRate,
+    onsetOffsetMs: winner.offsetMs,
+    symbolicOffsetMs: sym.offsetMs,
+  };
+}

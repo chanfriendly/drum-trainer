@@ -129,3 +129,43 @@ export async function transcribeFromAudio(
     });
   });
 }
+
+/**
+ * Transcribed note ONSET TIMES for a song's audio, for corroborating alignment
+ * (see corroborateAlignment in the renderer). Not a chart — just the times a
+ * drum was hit, in audio time, used as a second opinion on where the human chart
+ * belongs. Returns null when the toolchain is absent, so callers degrade to the
+ * onset-only flow rather than failing.
+ *
+ * Cached beside the song, because transcription is a ~1-minute job and a song's
+ * audio never changes after import. The cache is times only — this deliberately
+ * does NOT produce or import a chart, so CLAUDE.md critical rule 2 is untouched:
+ * the app still charts only from the human `.mid`; this reads the audio to place
+ * that chart, nothing more.
+ */
+export async function transcriptionOnsetsForSong(
+  songDir: string,
+  audioPath: string,
+  onProgress: (stage: string) => void,
+): Promise<number[] | null> {
+  if (!findToolchain()) return null;
+
+  const cache = path.join(songDir, "align-onsets.json");
+  if (fs.existsSync(cache)) {
+    try {
+      return JSON.parse(await fs.promises.readFile(cache, "utf8")) as number[];
+    } catch {
+      // A corrupt cache should re-transcribe, not wedge alignment forever.
+      logger.warn("corroborate", "Ignoring unreadable onset cache", { cache });
+    }
+  }
+
+  const result = await transcribeFromAudio(audioPath, onProgress);
+  // chart_from_audio writes "<audio>.mid" with "<audio>.candidate.json" beside it.
+  const candidate = result.midiPath.replace(/\.mid$/, ".candidate.json");
+  const notes = JSON.parse(await fs.promises.readFile(candidate, "utf8")) as { time: number }[];
+  const times = notes.map((n) => n.time);
+  await fs.promises.writeFile(cache, JSON.stringify(times));
+  logger.info("corroborate", "Cached transcription onsets", { songDir, count: times.length });
+  return times;
+}
