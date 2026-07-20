@@ -209,6 +209,9 @@ function SyncEditor({
     // Choosing from the ranked list is still the machine's answer, not a human
     // override — only a manual nudge counts as "manual".
     setEstimated(true);
+    // The corroborated offset is a specific one; picking a different candidate
+    // walks away from it, so the "Confirmed" badge no longer describes what's set.
+    setCorroborated(false);
   };
 
   const togglePreview = async () => {
@@ -269,6 +272,8 @@ function SyncEditor({
   const nudge = (deltaMs: number) => {
     setOffsetMs((o) => o + deltaMs);
     setNudged(true);
+    // A hand nudge overrides the machine, corroborated or not — drop the badge.
+    setCorroborated(false);
   };
 
   return (
