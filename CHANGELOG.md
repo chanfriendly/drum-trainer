@@ -5,6 +5,53 @@ Most recent first.
 
 ---
 
+### 2026-07-19: transcription-corroborated auto-alignment (built into the app)
+
+The onset aligner correlates a chart against audio ENERGY, so it can only know
+"the groove sits here", never which bar — which is why alignment was a human-in-
+Sync job (CLAUDE.md → Auto-alignment). A drum transcription breaks that tie:
+matching the human chart against transcribed notes is note-vs-note in audio time,
+so the song's structure picks the right bar outright. This is the same method
+that pinned Red by hand.
+
+`corroborateAlignment` (renderer, pure, tested) combines the two: the onset
+aligner supplies the reliable tempo scale and the candidate bars, the symbolic
+match picks the bar, and it is trusted ONLY when both independently land on the
+same offset. Wired end to end: a `songs:transcriptionOnsets` IPC transcribes a
+song's audio once and caches the onset times beside it; Sync's Auto-align takes
+the transcription's second opinion and says "Confirmed by transcription" when
+they agree; and a human-charted import auto-aligns in the background when
+corroborated. All toolchain-gated — invisible without `.venv-adt`.
+
+**Why this relaxes "never silent auto-apply", on purpose.** That rule exists
+because onset confidence means "locked onto the groove", NOT "found the right
+bar". Corroboration is different in kind: note-identity resolves the bar, the
+exact thing the rule said the machine can't do. The user chose to auto-apply on
+that basis. It stays conservative — disagreement leaves the song "not synced" for
+the ear, exactly as before.
+
+**Why agreement, not a margin test.** A repetitive groove matches nearly as well
+one bar over, so a "beats the next bar" margin rejects the genuine cases (D Is
+for Dangerous agrees to 2ms at 90% match yet has a tiny margin). Two independent
+signals coinciding is the real evidence; the odds of energy and note-identity
+aliasing to the SAME wrong bar are low. Validated on ten real songs: the five
+whose methods agree within ~15ms (D Is for Dangerous, Hypnotize, Goodbye Earl,
+Back to Black, How Far We've Come) are all correctly aligned; the five that
+disagree by seconds are the repetitive or badly-transcribed ones a human must
+settle — the split is clean and not threshold-delicate.
+
+**Corroboration analyses the MIX, not a stem.** The transcription is in mix time
+and a demucs stem is offset ~23ms from the mix, so `loadMixPcm` forces the mix
+for the onset envelope (the alignment PREVIEW still uses the stem — different
+job). It produces NO chart, only onset times used to place the human chart, so
+critical rule 2 is untouched.
+
+Verified: 100 tests (7 new), the engine reproduces the correct/deferred split on
+all ten real songs, type-check + build clean, and a cold launch registers the new
+IPC handler and boots clean. NOT yet click-tested in the GUI (the dev app runs as
+ungrantable "Electron"); the live Auto-align/import round-trip is the one piece
+awaiting a real click — steps in PROGRESS.
+
 ### 2026-07-19: the multi-song accuracy harness is committed (`accuracy_harness.py`)
 
 The ~44% measurement below was done in throwaway scratch and took four attempts

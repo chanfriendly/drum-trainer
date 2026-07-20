@@ -1,7 +1,29 @@
 # Progress
 
 > Read this before doing anything else. Update it before you stop.
-> Last updated: 2026-07-19 (committed the multi-song accuracy harness)
+> Last updated: 2026-07-19 (transcription-corroborated auto-alignment in the app)
+
+## Verify this next (the one unfinished thread)
+
+**Transcription-corroborated auto-alignment is built but not GUI click-tested.**
+The engine is proven (100 tests + the correct/deferred split on all ten real
+songs) and the app cold-launches clean with the new IPC registered, but the live
+round-trip has not been clicked. To confirm in a fresh `npm run dev`:
+
+1. Open a human-charted song in **Sync** → **Auto-align**. First run transcribes
+   (~1 min, shows "Transcribing…"), then caches. For **D Is for Dangerous** the
+   cache is pre-seeded, so it's instant and must show **"Confirmed by
+   transcription."** (offset ~−1583ms).
+2. **Import** a new song with only audio you also have a `.mid` for — after the
+   import toast, it should auto-align in the background and toast "Aligned …
+   automatically" when corroborated. Disagreeing songs stay "Not synced".
+3. Un-synced songs already in the library (Back to Black would corroborate; the
+   rest of the ten won't) only auto-align via a Sync Auto-align — the import
+   trigger fires on NEW imports, there is no library-mount sweep (deliberate: it
+   would spin up minutes of demucs on every open).
+
+If it works, strike this section. If the toast/badge don't appear, check the
+`songs:transcriptionOnsets` IPC and `logs/` for the transcription spawn.
 
 ## Current status
 
