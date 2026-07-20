@@ -10,6 +10,8 @@
  * `webContents.send("midi:note", …)`.
  */
 
+import * as path from "node:path";
+
 import { BrowserWindow, ipcMain } from "electron";
 
 import * as midi from "../services/midi-service.js";
@@ -96,6 +98,22 @@ export function registerHandlers(): void {
       // not app-wide state.
       if (!event.sender.isDestroyed()) event.sender.send("songs:transcribeProgress", stage);
     });
+  });
+
+  // Transcribed onset times for a song, to corroborate its alignment. The heavy
+  // lifting (and caching) is in the service; here we only resolve the song's
+  // audio path and forward progress to the requesting window.
+  ipcMain.handle("songs:transcriptionOnsets", async (event, arg: unknown) => {
+    const id = asString(arg, "id");
+    const song = await library.getSong(id);
+    const audioPath = path.join(library.getSongDir(id), song.audioFile);
+    return transcription.transcriptionOnsetsForSong(
+      library.getSongDir(id),
+      audioPath,
+      (stage) => {
+        if (!event.sender.isDestroyed()) event.sender.send("songs:transcribeProgress", stage);
+      },
+    );
   });
 
   ipcMain.handle("songs:list", () => library.listSongs());

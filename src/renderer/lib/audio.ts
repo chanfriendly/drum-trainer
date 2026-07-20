@@ -82,8 +82,23 @@ async function decodeAnalysisAudio(song: SongMeta): Promise<AudioBuffer> {
  * garbage there would degrade the estimate in a way that's hard to attribute.
  */
 export async function loadAnalysisPcm(song: SongMeta): Promise<Float32Array> {
-  const buffer = await decodeAnalysisAudio(song);
+  return resampleToMono(await decodeAnalysisAudio(song));
+}
 
+/**
+ * Like loadAnalysisPcm but ALWAYS the full mix, never an attached stem.
+ *
+ * Corroboration matches the chart against a transcription made from the mix, so
+ * its onset envelope must come from the mix too: a demucs stem is offset ~23ms
+ * from the mix (measured), which would inject that error into the comparison.
+ * Alignment PREVIEW still uses the stem via loadAnalysisPcm — different job.
+ */
+export async function loadMixPcm(song: SongMeta): Promise<Float32Array> {
+  return resampleToMono(await decodeSongAudio(song));
+}
+
+/** Render an AudioBuffer down to mono at ANALYSIS_SAMPLE_RATE. */
+async function resampleToMono(buffer: AudioBuffer): Promise<Float32Array> {
   const frames = Math.ceil((buffer.duration * ANALYSIS_SAMPLE_RATE) / 1);
   const offline = new OfflineAudioContext(1, frames, ANALYSIS_SAMPLE_RATE);
   const source = offline.createBufferSource();

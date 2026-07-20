@@ -8,7 +8,7 @@
  *    as gibberish and the player needs to know that before blaming their playing
  */
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -33,6 +33,7 @@ import {
   useToast,
 } from "../components/ui.js";
 import { formatDuration } from "../lib/drums.js";
+import { corroborateAndApply } from "../lib/auto-align.js";
 
 const DIFFICULTY_COLOR: Record<Difficulty, string> = {
   Easy: "#22c55e",
@@ -147,6 +148,7 @@ export function LibraryView() {
       if (!meta) return; // cancelled
       toast.success(`Imported “${meta.name}” — ${meta.noteCount} notes, ${meta.difficulty}`);
       refresh();
+      void autoAlignInBackground(meta);
     },
     onError: (error: Error) => {
       // The backend's messages are written for humans ("No drum notes found in
@@ -154,6 +156,33 @@ export function LibraryView() {
       toast.error(error.message);
     },
   });
+
+  /**
+   * "Automatic when needed": right after a human-charted song is imported,
+   * transcribe its audio and, if the transcription and onset aligner agree on
+   * the bar, apply the alignment — so the song is playable without a Sync visit.
+   *
+   * Fire-and-forget and best-effort: the import already succeeded, so a failed or
+   * absent toolchain must change nothing and never show an error. Songs whose
+   * methods disagree stay "not synced" for the ear, exactly as before. Gated to
+   * `chartSource: "midi"` — a transcribed song is already in audio time.
+   */
+  const autoAlignInBackground = useCallback(
+    async (meta: SongMeta) => {
+      if (!canTranscribe.data || meta.chartSource !== "midi") return;
+      try {
+        const song = await window.drumTrainer.songs.get(meta.id);
+        const outcome = await corroborateAndApply(song);
+        if (outcome?.corroborated) {
+          await queryClient.invalidateQueries({ queryKey: ["songs"] });
+          toast.success(`Aligned “${meta.name}” automatically — the transcription confirms it.`);
+        }
+      } catch {
+        // Best-effort background work: never surface, never block the library.
+      }
+    },
+    [canTranscribe.data, queryClient, toast],
+  );
 
   const deleteMutation = useMutation({
     mutationFn: (song: SongMeta) => window.drumTrainer.songs.delete(song.id),

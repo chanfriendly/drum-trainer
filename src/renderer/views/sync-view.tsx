@@ -28,6 +28,7 @@ import {
   type AlignmentAnalysis,
 } from "../lib/alignment.js";
 import { AlignmentPreview, loadAnalysisPcm } from "../lib/audio.js";
+import { corroborateSong } from "../lib/auto-align.js";
 
 /** Beat-carrying notes — what the preview clicks on. Hats would be a blur. */
 const BEAT_NOTES = new Set([35, 36, 38, 40]);
@@ -99,6 +100,11 @@ function SyncEditor({
   const [estimated, setEstimated] = useState(false);
   const [nudged, setNudged] = useState(false);
   const [settingStem, setSettingStem] = useState(false);
+  // A drum transcription independently confirmed the bar — this alignment is
+  // trustworthy without the ear (though a listen never hurts).
+  const [corroborated, setCorroborated] = useState(false);
+  // Stage line while a first-time transcription runs during Auto-align.
+  const [corroborateStage, setCorroborateStage] = useState<string | null>(null);
   const queryClient = useQueryClient();
 
   const preview = useRef(new AlignmentPreview());
@@ -126,25 +132,42 @@ function SyncEditor({
 
   const runAutoAlign = useCallback(async () => {
     setAnalyzing(true);
+    setCorroborated(false);
     try {
       const pcm = await loadAnalysisPcm(song);
       const env = onsetEnvelope(pcm);
       const result = analyzeAlignment(env, song.chart, { bpm: song.bpm });
-      const best = result.candidates[0];
-
       setAnalysis(result);
       setChosen(0);
-      setOffsetMs(best.offsetMs);
-      setTempoScale(best.tempoScale);
-      setConfidence(best.f1);
-      setEstimated(true);
 
-      toast.success(
-        result.confident
-          ? "One option fits clearly better — check it by ear, then save."
-          : "Several options fit almost equally well. Preview each and pick the one that lands on the drums.",
-      );
+      // Second opinion: a drum transcription resolves which BAR — the one thing
+      // the onset aligner can't. When it agrees, pre-fill that and say it's
+      // confirmed; otherwise fall back to the onset winner and the ear. Returns
+      // null when the toolchain isn't installed (no corroboration possible).
+      const outcome = await corroborateSong(song, setCorroborateStage);
+      setCorroborateStage(null);
+
+      if (outcome?.corroborated) {
+        setOffsetMs(outcome.offsetMs);
+        setTempoScale(outcome.tempoScale);
+        setConfidence(outcome.matchRate);
+        setEstimated(true);
+        setCorroborated(true);
+        toast.success("Confirmed by the drum transcription — this lines up. A quick listen to be sure.");
+      } else {
+        const best = result.candidates[0];
+        setOffsetMs(best.offsetMs);
+        setTempoScale(best.tempoScale);
+        setConfidence(best.f1);
+        setEstimated(true);
+        toast.success(
+          result.confident
+            ? "One option fits clearly better — check it by ear, then save."
+            : "Several options fit almost equally well. Preview each and pick the one that lands on the drums.",
+        );
+      }
     } catch (error) {
+      setCorroborateStage(null);
       toast.error(error instanceof Error ? error.message : String(error));
     } finally {
       setAnalyzing(false);
@@ -267,9 +290,14 @@ function SyncEditor({
             </div>
             <Button variant="accent" onClick={() => void runAutoAlign()} disabled={analyzing}>
               <WandSparklesIcon className="size-4" />
-              {analyzing ? "Analysing…" : "Auto-align"}
+              {analyzing ? (corroborateStage ? "Transcribing…" : "Analysing…") : "Auto-align"}
             </Button>
           </div>
+          {corroborateStage && (
+            <p className="mt-2 text-xs text-text-muted">
+              Transcribing the drums to confirm the bar (first time only) — {corroborateStage}
+            </p>
+          )}
 
           {/* Guitar, bass and vocals all produce onsets; on a full mix the
               estimator locks onto all of them. An isolated drum stem gives it
@@ -305,7 +333,15 @@ function SyncEditor({
           {analysis && (
             <div className="mt-4 space-y-3">
               <div className="rounded-lg bg-surface p-3 text-xs">
-                {analysis.confident ? (
+                {corroborated ? (
+                  <p>
+                    <span className="font-medium text-drum-tom">Confirmed by transcription.</span>{" "}
+                    <span className="text-text-muted">
+                      A drum transcription and the audio agree on the same bar, so this is picked for
+                      you — the one case the maths CAN settle. A quick preview never hurts.
+                    </span>
+                  </p>
+                ) : analysis.confident ? (
                   <p>
                     <span className="font-medium text-drum-tom">One clear winner.</span>{" "}
                     <span className="text-text-muted">
