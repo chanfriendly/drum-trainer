@@ -74,11 +74,33 @@ export interface ChartNote {
  * settings stays what it always was: hardware/IPC lag, global, from calibration.
  * These two are a property of the file pair. Don't merge them.
  */
+/**
+ * One point of a piecewise drift correction: at `chartSec`, the chart sits
+ * `extraMs` further along the audio than the linear map says. Between anchors
+ * the correction is linearly interpolated; outside them it holds flat.
+ */
+export interface WarpAnchor {
+  chartSec: number;
+  extraMs: number;
+}
+
 export interface SongAlignment {
   /** Constant shift, ms. Positive = the chart happens LATER in the audio. */
   offsetMs: number;
   /** Tempo ratio. 1 = MIDI tempo matches the recording. */
   tempoScale: number;
+  /**
+   * Optional piecewise drift correction on top of the linear map.
+   *
+   * WHY. The linear model assumes the recording holds ONE tempo. A recording
+   * made without a click track does not — measured on Holiday in Cambodia, the
+   * chart wanders ±600ms around the best possible straight line, so no
+   * `{offsetMs, tempoScale}` exists that keeps the whole song inside even the
+   * Good window. Anchors are fit only where a drum transcription and the onset
+   * envelope independently agree on the drift (see estimateDrift), and absent
+   * entirely for songs a line does fit — which is most of them.
+   */
+  warp?: WarpAnchor[];
   /** How this was arrived at — `none` means untried, so gameplay should warn. */
   source: "none" | "auto" | "manual";
   /**
@@ -155,6 +177,18 @@ export interface ImportSongInput {
   chartSource?: "midi" | "transcribed";
   /** Optional drum stem to attach as Sync's analysis audio at import time. */
   analysisAudioPath?: string;
+}
+
+/**
+ * One note of a drum transcription, used to corroborate alignment. `midiNote`
+ * is the canonical GM number for the transcriber's five classes (35 kick,
+ * 38 snare, 42 hihat, 47 tom, 49 crash) — labels matter because matching kick
+ * against kick is what breaks eighth-note aliasing in drift estimation.
+ */
+export interface TranscribedNote {
+  /** Seconds, in AUDIO time. */
+  time: number;
+  midiNote: number;
 }
 
 /** What a chart-generation run produced. Crosses IPC, so it lives here. */

@@ -21,7 +21,7 @@ import * as path from "node:path";
 
 import { app } from "electron";
 
-import type { TranscriptionResult } from "../../shared/types.js";
+import type { TranscribedNote, TranscriptionResult } from "../../shared/types.js";
 import { logger } from "../logger.js";
 
 /**
@@ -150,41 +150,65 @@ export async function transcribeFromAudio(
 }
 
 /**
- * Transcribed note ONSET TIMES for a song's audio, for corroborating alignment
- * (see corroborateAlignment in the renderer). Not a chart — just the times a
- * drum was hit, in audio time, used as a second opinion on where the human chart
- * belongs. Returns null when the toolchain is absent, so callers degrade to the
+ * The transcriber's five class names → canonical GM numbers (must mirror
+ * ADTOF_TO_LANE in scripts/transcribe/adtof_transcribe.py). Labels are kept
+ * because drift estimation matches kick against kick — identity is what breaks
+ * eighth-note aliasing; a flat list of times cannot.
+ */
+const DRUM_TO_GM: Record<string, number> = {
+  kick: 35,
+  snare: 38,
+  hihat: 42,
+  tom: 47,
+  crash: 49,
+};
+
+/**
+ * Transcribed NOTES (time + drum class) for a song's audio, for corroborating
+ * alignment and estimating tempo drift (see corroborateAlignment in the
+ * renderer). Not a chart — a second opinion on where the human chart belongs.
+ * Returns null when the toolchain is absent, so callers degrade to the
  * onset-only flow rather than failing.
  *
  * Cached beside the song, because transcription is a ~1-minute job and a song's
- * audio never changes after import. The cache is times only — this deliberately
- * does NOT produce or import a chart, so CLAUDE.md critical rule 2 is untouched:
- * the app still charts only from the human `.mid`; this reads the audio to place
- * that chart, nothing more.
+ * audio never changes after import. The cache holds times and labels only —
+ * this deliberately does NOT produce or import a chart, so CLAUDE.md critical
+ * rule 2 is untouched: the app still charts only from the human `.mid`; this
+ * reads the audio to place that chart, nothing more.
+ *
+ * The predecessor cache (`align-onsets.json`, times only) is ignored and
+ * cleaned up: it cannot carry labels, and re-transcribing once is cheaper than
+ * maintaining a second degraded path forever.
  */
-export async function transcriptionOnsetsForSong(
+export async function transcriptionNotesForSong(
   songDir: string,
   audioPath: string,
   onProgress: (stage: string) => void,
-): Promise<number[] | null> {
+): Promise<TranscribedNote[] | null> {
   if (!findToolchain()) return null;
 
-  const cache = path.join(songDir, "align-onsets.json");
+  const cache = path.join(songDir, "align-notes.json");
   if (fs.existsSync(cache)) {
     try {
-      return JSON.parse(await fs.promises.readFile(cache, "utf8")) as number[];
+      return JSON.parse(await fs.promises.readFile(cache, "utf8")) as TranscribedNote[];
     } catch {
       // A corrupt cache should re-transcribe, not wedge alignment forever.
-      logger.warn("corroborate", "Ignoring unreadable onset cache", { cache });
+      logger.warn("corroborate", "Ignoring unreadable notes cache", { cache });
     }
   }
 
   const result = await transcribeFromAudio(audioPath, onProgress);
   // chart_from_audio writes "<audio>.mid" with "<audio>.candidate.json" beside it.
   const candidate = result.midiPath.replace(/\.mid$/, ".candidate.json");
-  const notes = JSON.parse(await fs.promises.readFile(candidate, "utf8")) as { time: number }[];
-  const times = notes.map((n) => n.time);
-  await fs.promises.writeFile(cache, JSON.stringify(times));
-  logger.info("corroborate", "Cached transcription onsets", { songDir, count: times.length });
-  return times;
+  const raw = JSON.parse(await fs.promises.readFile(candidate, "utf8")) as {
+    time: number;
+    drum: string;
+  }[];
+  const notes: TranscribedNote[] = raw
+    .filter((n) => DRUM_TO_GM[n.drum] !== undefined)
+    .map((n) => ({ time: n.time, midiNote: DRUM_TO_GM[n.drum] }));
+  await fs.promises.writeFile(cache, JSON.stringify(notes));
+  await fs.promises.rm(path.join(songDir, "align-onsets.json"), { force: true });
+  logger.info("corroborate", "Cached transcription notes", { songDir, count: notes.length });
+  return notes;
 }

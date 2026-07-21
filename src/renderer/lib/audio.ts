@@ -8,8 +8,8 @@
  * The bytes come over `song-audio://`, never IPC — see CLAUDE.md → Architecture.
  */
 
-import type { SongMeta } from "../../shared/types.js";
-import { ANALYSIS_SAMPLE_RATE, toMono } from "./alignment.js";
+import type { SongMeta, WarpAnchor } from "../../shared/types.js";
+import { ANALYSIS_SAMPLE_RATE, chartTimeToAudioTime, toMono } from "./alignment.js";
 
 export function songAudioUrl(song: SongMeta): string {
   const params = new URLSearchParams({ id: song.id, file: song.audioFile });
@@ -140,7 +140,7 @@ export class AlignmentPreview {
   async play(
     song: SongMeta,
     noteTimes: number[],
-    alignment: { offsetMs: number; tempoScale: number },
+    alignment: { offsetMs: number; tempoScale: number; warp?: WarpAnchor[] },
     fromSeconds: number,
     durationSeconds: number,
   ): Promise<number> {
@@ -165,7 +165,10 @@ export class AlignmentPreview {
 
     let scheduled = 0;
     for (const chartTime of noteTimes) {
-      const audioTime = chartTime * alignment.tempoScale + alignment.offsetMs / 1000;
+      // Through chartTimeToAudioTime, not an inline formula: the preview is the
+      // ear's verdict on the alignment, so it must click exactly where gameplay
+      // will judge — warp included.
+      const audioTime = chartTimeToAudioTime(chartTime, alignment);
       if (audioTime < fromSeconds || audioTime > fromSeconds + durationSeconds) continue;
       this.scheduleClick(ctx, startAt + (audioTime - fromSeconds));
       scheduled++;

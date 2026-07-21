@@ -5,6 +5,70 @@ Most recent first.
 
 ---
 
+### 2026-07-21: piecewise drift alignment (warp) — recordings that don't hold one tempo
+
+**The diagnosis (Holiday in Cambodia, the reported misalignment).** Two
+independent failures stacked:
+
+1. **The true tempo ratio (≈1.031) sat OUTSIDE the estimator's ±3% search.**
+   The sweep pinned to its 1.03 ceiling and then picked a wrong offset to
+   compensate — a silently wrong answer. The range is now ±6%
+   (`estimateAlignment`), which found 1.0311 immediately.
+2. **No single line fits the recording at all.** 1980, no click track: the
+   chart wanders ±600ms around the BEST POSSIBLE `{offset, tempoScale}`.
+   Measured per-30s-window offsets: −477 to +290ms around the line. A constant
+   pair can never make this song playable; parts of it will always sit outside
+   even the Good window.
+
+**The model.** `SongAlignment` gains optional `warp: {chartSec, extraMs}[]` —
+piecewise-linear drift correction on top of the line, interpolated in
+`chartTimeToAudioTime` (the one mapping), flat outside its anchors, exactly
+zero when absent. Gameplay, the Sync preview, and the scope all inherit it
+through that single function.
+
+**The estimator (`estimateDrift`) is corroboration one level down.** Windowed
+DP with a continuity constraint (≤2% local tempo deviation), fit TWICE by
+independent signals — label-aware transcription matching (kick may only match
+kick; the transcription cache now stores labels, `align-notes.json`) and the
+onset envelope — and an anchor is kept only where both trace the same curve.
+Why labels: on a dense eighth-note groove the flat-onset and envelope fits each
+locked confidently onto paths one eighth apart. Warped match on Holiday: 0.72
+vs 0.54 linear.
+
+**What the machine may and may not decide — measured, not assumed:**
+
+- Drift may AUTO-apply only when the two methods already agree on the bar
+  (the existing corroboration gate). Fitting drift from an unsettled base and
+  trusting the warped rate was tried and is a trap: a fit seeded 7.1s wrong
+  reached 0.696 vs the truth's 0.716 — indistinguishable.
+- Labeled F1 in BOTH directions still prefers a 10s-wrong placement on this
+  song (0.438 vs 0.421): the transcription's labels are noisy exactly where
+  the structure is. No note-level metric can settle the bar here. So when the
+  bar is unsettled and the recording breathes, `estimateDriftTracks` returns
+  the few drift-corrected placements that fit (`corroborated: false`) and
+  Sync offers them as candidates — each carries its warp, so the preview and
+  scope stay truthful across the WHOLE song and one listen settles it. The
+  ranked list replaced a candidate list on which every option was wrong
+  everywhere except near its anchor bar.
+- The track search is gated by NOTE-DENSITY correlation (1s bins): activity
+  shape — a sparse intro snapping into a dense body — can't be faked by
+  repetition and needs no labels. Measured on Holiday: 0.61–0.64 near the
+  truth vs 0.35–0.52 at the three phrase aliases the un-gated search returned.
+  Coarse, so it gates the region; the label DP settles the phase.
+
+**Regressions checked** (offline, via `scripts/eval/corroborate_probe.ts`,
+which runs the REAL renderer path over real files): oracle unchanged (13.7ms,
+no spurious warp), D Is for Dangerous still corroborates at 0.899 / −1587.5ms
+with the widened scale range. 110 tests. NOT verified: nothing here has been
+heard — Holiday's track choice, and whether warped clicks/judging feel right,
+need the app and ears.
+
+**Migration note.** The times-only cache (`align-onsets.json`) is ignored and
+deleted on the next transcription; songs that had one will re-transcribe once
+(~1 min) on their next Auto-align to gain labels.
+
+---
+
 ### 2026-07-19: transcription-corroborated auto-alignment (built into the app)
 
 The onset aligner correlates a chart against audio ENERGY, so it can only know

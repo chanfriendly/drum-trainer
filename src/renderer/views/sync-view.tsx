@@ -19,7 +19,7 @@ import { useNavigate, useParams } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeftIcon, FileAudioIcon, PlayIcon, SquareIcon, WandSparklesIcon } from "lucide-react";
 
-import type { SongWithChart } from "../../shared/types.js";
+import type { SongWithChart, WarpAnchor } from "../../shared/types.js";
 import { Button, Spinner, useToast } from "../components/ui.js";
 import {
   analyzeAlignment,
@@ -93,6 +93,9 @@ function SyncEditor({
   const [offsetMs, setOffsetMs] = useState(song.alignment.offsetMs);
   const [tempoScale, setTempoScale] = useState(song.alignment.tempoScale);
   const [confidence, setConfidence] = useState(song.alignment.confidence);
+  // Piecewise drift correction. Set only by a corroborated Auto-align (the
+  // estimator refuses to invent one), cleared by picking a linear candidate.
+  const [warp, setWarp] = useState<WarpAnchor[] | undefined>(song.alignment.warp);
   const [analysis, setAnalysis] = useState<AlignmentAnalysis | null>(null);
   const [chosen, setChosen] = useState(0);
   const [analyzing, setAnalyzing] = useState(false);
@@ -170,6 +173,9 @@ function SyncEditor({
   const barSeconds = (song.bpm ? (4 * 60) / song.bpm : 0.5) * tempoScale;
   const lastNote = song.chart.length > 0 ? song.chart[song.chart.length - 1].time : 0;
   const driftMs = lastNote * (1 - tempoScale) * 1000;
+  const warpSpanMs = warp
+    ? Math.max(...warp.map((a) => a.extraMs)) - Math.min(...warp.map((a) => a.extraMs))
+    : 0;
 
   const runAutoAlign = useCallback(async () => {
     setAnalyzing(true);
@@ -192,14 +198,50 @@ function SyncEditor({
         setOffsetMs(outcome.offsetMs);
         setTempoScale(outcome.tempoScale);
         setConfidence(outcome.matchRate);
+        setWarp(outcome.warp);
         setEstimated(true);
         setCorroborated(true);
-        toast.success("Confirmed by the drum transcription — this lines up. A quick listen to be sure.");
+        toast.success(
+          outcome.warp
+            ? `Confirmed by the drum transcription — and this recording breathes, so ${Math.round(outcome.driftSpanMs ?? 0)}ms of tempo drift is corrected too. A quick listen to be sure.`
+            : "Confirmed by the drum transcription — this lines up. A quick listen to be sure.",
+        );
+      } else if (outcome?.tracks && outcome.tracks.length > 0) {
+        // A breathing recording with an unsettled bar: no metric can pick the
+        // placement (measured — see estimateDriftTracks), but each option
+        // carries its drift correction, so the preview and scope stay truthful
+        // across the WHOLE song and one listen settles it.
+        const beatMs = song.bpm ? (60 / song.bpm) * 1000 * outcome.tracks[0].tempoScale : 500;
+        setAnalysis({
+          candidates: outcome.tracks.map((t) => ({
+            offsetMs: t.offsetMs,
+            tempoScale: t.tempoScale,
+            beatsFromSeed: Math.round((t.offsetMs - outcome.tracks![0].offsetMs) / beatMs),
+            precision: t.allRate,
+            recall: t.labeledRate,
+            f1: t.labeledRate,
+            warp: t.warp,
+          })),
+          confident: false,
+          margin: 0,
+          residualMs: 0,
+          breathes: false, // the tracks ARE the drift handling; no scary box
+        });
+        const best = outcome.tracks[0];
+        setOffsetMs(best.offsetMs);
+        setTempoScale(best.tempoScale);
+        setConfidence(best.labeledRate);
+        setWarp(best.warp);
+        setEstimated(true);
+        toast.success(
+          "This recording drifts, and no single placement is provably right. Each option below is drift-corrected — preview them and pick the one whose clicks land on the drums.",
+        );
       } else {
         const best = result.candidates[0];
         setOffsetMs(best.offsetMs);
         setTempoScale(best.tempoScale);
         setConfidence(best.f1);
+        setWarp(undefined);
         setEstimated(true);
         toast.success(
           result.confident
@@ -253,6 +295,10 @@ function SyncEditor({
     // The corroborated offset is a specific one; picking a different candidate
     // walks away from it, so the "Confirmed" badge no longer describes what's set.
     setCorroborated(false);
+    // A drift-corrected track carries its own warp; a linear candidate carries
+    // none — and any previously applied warp was fit around a different base,
+    // so it must not survive the switch.
+    setWarp(c.warp);
   };
 
   const togglePreview = async () => {
@@ -274,7 +320,7 @@ function SyncEditor({
       const clicks = await preview.current.play(
         song,
         beatTimes,
-        { offsetMs, tempoScale },
+        { offsetMs, tempoScale, warp },
         from,
         12,
       );
@@ -300,6 +346,7 @@ function SyncEditor({
         // after auto-align is "auto": the machine's guess, accepted as-is.
         source: nudged ? "manual" : estimated ? "auto" : song.alignment.source,
         confidence,
+        warp,
       });
       toast.success(`Synced “${song.name}”`);
       onDone();
@@ -409,7 +456,7 @@ function SyncEditor({
               <div className="space-y-1">
                 {analysis.candidates.slice(0, 4).map((c, i) => (
                   <button
-                    key={c.beatsFromSeed}
+                    key={i}
                     onClick={() => pickCandidate(i)}
                     className={`titlebar-no-drag flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-xs transition ${
                       i === chosen
@@ -441,17 +488,17 @@ function SyncEditor({
                 ))}
               </div>
 
-              {analysis.breathes && (
+              {analysis.breathes && !warp && (
                 <div className="rounded-lg border border-drum-crash/40 bg-drum-crash/10 p-3 text-xs">
                   <span className="font-medium text-drum-crash">
                     This recording doesn&apos;t hold one tempo.
                   </span>{" "}
                   <span className="text-text-muted">
                     Even at its best fit, parts of the song drift about{" "}
-                    {analysis.residualMs.toFixed(0)}ms away — more than a Perfect window. Expect the
-                    middle of the song to judge as Early/Late even when you play it right. Fixing it
-                    properly means conforming the MIDI to the recording&apos;s real tempo in a DAW
-                    (Logic&apos;s Smart Tempo) and re-importing.
+                    {analysis.residualMs.toFixed(0)}ms away — more than a Perfect window. Auto-align
+                    corrects this automatically when the drum transcription can confirm the drift
+                    curve; it couldn&apos;t here. The fallback is conforming the MIDI to the
+                    recording&apos;s real tempo in a DAW (Logic&apos;s Smart Tempo) and re-importing.
                   </span>
                 </div>
               )}
@@ -479,6 +526,7 @@ function SyncEditor({
                 snareTimes={snareTimes}
                 offsetMs={offsetMs}
                 tempoScale={tempoScale}
+                warp={warp}
                 viewStartSec={viewStartSec}
                 windowSec={windowSec}
                 onNudge={(d) => nudge(d)}
@@ -589,6 +637,21 @@ function SyncEditor({
                 </span>
               </dd>
             </div>
+            {warp && (
+              <div className="col-span-2">
+                <dt className="text-xs text-text-muted">Tempo drift correction</dt>
+                <dd className="flex items-center gap-3 font-mono tabular-nums">
+                  ±{Math.round(warpSpanMs / 2)}ms at {warp.length} points
+                  <span className="font-sans text-xs text-text-muted">
+                    the recording doesn&apos;t hold one tempo; the chart is bent to follow it —
+                    scrub the scope to check it holds everywhere
+                  </span>
+                  <Button variant="ghost" onClick={() => setWarp(undefined)}>
+                    Remove
+                  </Button>
+                </dd>
+              </div>
+            )}
           </dl>
         </section>
 

@@ -19,6 +19,7 @@
 
 import { useCallback, useEffect, useRef } from "react";
 
+import type { WarpAnchor } from "../../shared/types.js";
 import type { OnsetEnvelope } from "../lib/alignment.js";
 import { chartTimeToAudioTime, timeOfFrame } from "../lib/alignment.js";
 import { DRUM_COLORS } from "../lib/drums.js";
@@ -32,6 +33,9 @@ export interface AlignmentScopeProps {
   snareTimes: number[];
   offsetMs: number;
   tempoScale: number;
+  /** Drift correction, when the alignment has one — markers draw warped, so
+   * what the eye checks is exactly what gameplay will judge. */
+  warp?: WarpAnchor[];
   /** Left edge of the visible window, in AUDIO seconds. */
   viewStartSec: number;
   windowSec: number;
@@ -45,6 +49,7 @@ export function AlignmentScope({
   snareTimes,
   offsetMs,
   tempoScale,
+  warp,
   viewStartSec,
   windowSec,
   onNudge,
@@ -107,7 +112,7 @@ export function AlignmentScope({
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       for (const t of times) {
-        const at = chartTimeToAudioTime(t, { offsetMs, tempoScale });
+        const at = chartTimeToAudioTime(t, { offsetMs, tempoScale, warp });
         if (at < viewStartSec - 0.05 || at > viewStartSec + windowSec + 0.05) continue;
         const x = xForTime(at);
         ctx.moveTo(x, top);
@@ -133,7 +138,7 @@ export function AlignmentScope({
       const s = Math.floor(t % 60);
       ctx.fillText(`${m}:${String(s).padStart(2, "0")}`, x + 3, HEIGHT);
     }
-  }, [envelope, kickTimes, snareTimes, offsetMs, tempoScale, viewStartSec, windowSec]);
+  }, [envelope, kickTimes, snareTimes, offsetMs, tempoScale, warp, viewStartSec, windowSec]);
 
   useEffect(() => {
     draw();

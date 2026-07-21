@@ -1,12 +1,28 @@
 # Progress
 
 > Read this before doing anything else. Update it before you stop.
-> Last updated: 2026-07-21 (corroboration verified in-app; ffmpeg fix; visual scope)
+> Last updated: 2026-07-21 (piecewise drift alignment / warp — NOT yet heard in-app)
 
 ## Syncing: where it stands (the active workstream)
 
-Making a good chart actually line up with a recording is the current focus. Three
-things landed and are verified in the PACKAGED app:
+Making a good chart actually line up with a recording is the current focus.
+
+**NEW (2026-07-21, this session): piecewise drift alignment ("warp").** The
+reported Holiday in Cambodia misalignment diagnosed to two stacked causes: the
+true tempo ratio (1.031) sat outside the estimator's ±3% search (now ±6%), and
+the recording — 1980, no click track — wanders ±600ms around ANY straight
+line, so a constant `{offset, tempoScale}` can never fit it.
+`SongAlignment.warp` (optional anchors, interpolated in `chartTimeToAudioTime`)
+now corrects that; `estimateDrift` fits it only where a label-aware
+transcription match and the onset envelope independently agree on the curve.
+Auto-applied only when the bar is already corroborated; otherwise
+`estimateDriftTracks` (density-gated) hands Sync drift-corrected candidate
+placements for the ear. See CHANGELOG 2026-07-21 for the traps this dodged —
+they were measured, not hypothetical. Verified offline against the real files
+(`scripts/eval/corroborate_probe.ts`); regressions checked (oracle, D Is for
+Dangerous). **NOT verified: nothing has been heard.** 110 tests, type-clean.
+
+Previously landed and verified in the PACKAGED app:
 
 1. **Transcription-corroborated auto-alignment** — Auto-align takes a drum
    transcription's second opinion; when it and the onset aligner agree on the
@@ -20,15 +36,14 @@ things landed and are verified in the PACKAGED app:
    this the whole feature is dead in a packaged build; keep it.
 3. **Visual alignment scope in Sync** (`alignment-scope.tsx`) — the recording's
    onset envelope drawn as a filled profile with the chart's kick/snare markers
-   over it; drag to slide onto the peaks, scrub/zoom. Cold-launch verified: the
-   envelope reads clearly, markers land on peaks when aligned and slide off when
-   dragged. This is the tool for the "too close to call" songs the maths can't
-   settle.
+   over it; drag to slide onto the peaks, scrub/zoom. Cold-launch verified. Now
+   draws warped marker positions, so what the eye checks is what gameplay judges.
 
 **Still open on syncing** (candidate next steps, not yet built):
-- The other two levers from the plan: **smarter candidate shortlist** (feed the
-  transcription's own offsets into the list even when it doesn't fully
-  corroborate) and **better preview** (auto-start at a fill, fast A/B).
+- **Hear the warp.** Holiday in Cambodia: run Auto-align (it will re-transcribe
+  once, ~1 min — the labeled cache replaced the times-only one), preview the
+  drift-corrected candidates, pick by ear, save, play. This is the top item.
+- **Better preview** (auto-start at a fill, fast A/B) — still unbuilt.
 - **I Wanna Be Your Lover** remains the one song no method resolves — genuinely
   ambiguous (offset 0 vs +6 vs +12 all plausible); needs the scope + ear.
 - **Chart-longer-than-recording** (D Is for Dangerous: 139.7s chart vs 134.8s
@@ -287,6 +302,15 @@ practice-groove kit is pleasant to drum against.
       44.8%, most songs landing exactly (the two movers are the low-confidence
       far-alignment cases). Oracle 55.1% as a clean control. `--reuse` makes
       scoring-only iteration ~5s. type-check clean, 93 tests pass.
+- [x] 2026-07-21 — **Piecewise drift alignment (warp).** Diagnosed Holiday in
+      Cambodia (tempo outside the ±3% search + a no-click-track recording no
+      line can fit, ±600ms wander measured), widened the scale search to ±6%,
+      added `SongAlignment.warp` + `estimateDrift`/`estimateDriftTracks`
+      (dual-signal, density-gated, refuses rather than guesses), threaded warp
+      through judge/preview/scope/Sync, labeled transcription cache
+      (`align-notes.json`, `songs:transcriptionNotes`). Verified offline
+      against real files + regressions (oracle, D Is for Dangerous); 110
+      tests. NOT heard yet — that is next.
 - [x] 2026-07-19 — Verified the **Fadr drum stem is sample-aligned with the
       full mix** (cross-correlation: 0.00ms lag, sharp peak, identical length).
       This was load-bearing: gameplay plays the mix while Sync now analyses the
@@ -299,6 +323,10 @@ practice-groove kit is pleasant to drum against.
 
 Prioritised. The top item is the real project now.
 
+0. **Hear the warp on Holiday in Cambodia** (see "Still open on syncing" above).
+   Auto-align → re-transcribes once → pick a drift-corrected candidate by ear →
+   save → play on the kit. Also worth one listen: a corroborated song (D Is for
+   Dangerous) to confirm nothing regressed audibly.
 1. **Drive "Audio only…" by hand once, then play the result.** The flow is
    verified through IPC but the native file-picker step is not, and no generated
    chart has been played on a kit. Pick a song you have only audio for; expect

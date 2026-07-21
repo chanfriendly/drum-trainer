@@ -16,6 +16,8 @@
  * real song in tests/alignment.test.ts.
  */
 
+import type { TranscribedNote, WarpAnchor } from "../../shared/types.js";
+
 // Analysis sample rate. Onsets don't need fidelity, and this keeps the FFT cheap.
 export const ANALYSIS_SAMPLE_RATE = 22050;
 const N_FFT = 1024;
@@ -206,7 +208,14 @@ export interface EstimateOptions {
   /** Widest plausible constant shift, seconds. */
   minOffsetSec?: number;
   maxOffsetSec?: number;
-  /** Widest plausible tempo ratio. ±3% covers transcription error comfortably. */
+  /**
+   * Widest plausible tempo ratio. ±6%, and the width is load-bearing: the first
+   * guess of ±3% "covers transcription error comfortably" was measured wrong on
+   * Holiday in Cambodia, whose chart needs scale ≈1.031. With the ceiling at
+   * 1.03 the sweep pinned to the edge and then chose a wrong offset to
+   * compensate — a silently wrong answer, not a degraded one. ±6% costs 2× the
+   * coarse sweep, which is still well under a second.
+   */
   minScale?: number;
   maxScale?: number;
 }
@@ -245,8 +254,8 @@ export function estimateAlignment(
   const {
     minOffsetSec = -6,
     maxOffsetSec = 16,
-    minScale = 0.97,
-    maxScale = 1.03,
+    minScale = 0.94,
+    maxScale = 1.06,
   } = options;
 
   if (env.strength.length === 0 || chart.length === 0) {
@@ -295,12 +304,41 @@ export function estimateAlignment(
   };
 }
 
+/**
+ * The drift correction at a chart time: linear interpolation between anchors,
+ * held flat outside them. No warp (or an empty one) is exactly zero, so every
+ * saved song without one behaves precisely as before.
+ */
+export function warpExtraMs(
+  warp: readonly WarpAnchor[] | undefined,
+  chartSec: number,
+): number {
+  if (!warp || warp.length === 0) return 0;
+  if (chartSec <= warp[0].chartSec) return warp[0].extraMs;
+  const last = warp[warp.length - 1];
+  if (chartSec >= last.chartSec) return last.extraMs;
+  let lo = 0;
+  let hi = warp.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (warp[mid].chartSec <= chartSec) lo = mid;
+    else hi = mid;
+  }
+  const a = warp[lo];
+  const b = warp[hi];
+  const f = (chartSec - a.chartSec) / (b.chartSec - a.chartSec);
+  return a.extraMs + f * (b.extraMs - a.extraMs);
+}
+
 /** Apply an alignment to a chart time. The one place the mapping is defined. */
 export function chartTimeToAudioTime(
   chartSeconds: number,
-  alignment: { offsetMs: number; tempoScale: number },
+  alignment: { offsetMs: number; tempoScale: number; warp?: WarpAnchor[] },
 ): number {
-  return chartSeconds * alignment.tempoScale + alignment.offsetMs / 1000;
+  return (
+    chartSeconds * alignment.tempoScale +
+    (alignment.offsetMs + warpExtraMs(alignment.warp, chartSeconds)) / 1000
+  );
 }
 
 // ── Candidate ranking (the way out of the bar ambiguity) ──────────────
@@ -392,6 +430,11 @@ export interface AlignmentCandidate extends AlignmentScore {
    * clean 501ms error at 120bpm, i.e. exactly one beat.
    */
   beatsFromSeed: number;
+  /**
+   * Present when this candidate is a drift-corrected track (a breathing
+   * recording): choosing it must apply this warp along with the offset.
+   */
+  warp?: WarpAnchor[];
 }
 
 /** Human label for a candidate's shift: "+1 bar", "−2 beats", "estimate". */
@@ -631,6 +674,566 @@ function residualFor(
   return { residualMs, breathes: residualMs > 25 };
 }
 
+// ── Drift estimation (piecewise warp) ─────────────────────────────────
+//
+// The linear model assumes the recording holds one tempo. A recording made
+// without a click track does not: measured on Holiday in Cambodia (1980, no
+// click), the chart wanders ±600ms around the BEST POSSIBLE straight line — so
+// no `{offsetMs, tempoScale}` keeps the song playable, and the fix has to be a
+// time-varying correction.
+//
+// The danger is aliasing. On a dense eighth-note groove, a drift path shifted
+// by one eighth still lands every note on SOME hit, and both the envelope and
+// an unlabeled note list score it identically — measured: the flat-onset fit
+// and the envelope fit each locked confidently onto paths one eighth apart.
+// What breaks the tie is note IDENTITY: a kick shifted onto a hi-hat stops
+// matching once kicks may only match kicks. So the drift is fit twice, by two
+// independent signals — a label-aware match against the transcription, and the
+// onset envelope — and an anchor is kept only where both trace the same curve.
+// Same philosophy as bar corroboration, one level down.
+
+/** Search half-range around the linear fit. Also the sanity limit: a path that
+ * needs more than this is more likely a wrong bar than real drift. */
+const DRIFT_RANGE_MS = 600;
+const DRIFT_STEP_MS = 5;
+/** Window over CHART time. 10s is long enough to hold a distinctive kick
+ * pattern and short enough that drift within it stays under the tolerance. */
+const DRIFT_WINDOW_SEC = 10;
+const DRIFT_HOP_SEC = 5;
+/** Max drift change per hop — 100ms over 5s caps the local tempo deviation at
+ * 2%, so the path can breathe but cannot jump to a neighbouring eighth. */
+const DRIFT_MAX_STEP_MS = 100;
+/** Kick may only match kick, snare only snare. Tolerance is looser than the
+ * symbolic aligner's 25ms because the drift within a window adds jitter. */
+const DRIFT_MATCH_TOL_SEC = 0.03;
+/** The two paths must land this close for a window to count as agreed. Half an
+ * eighth note at 120bpm — an eighth-aliased path fails it everywhere. */
+const DRIFT_AGREEMENT_MS = 90;
+/** Below this label match rate a window's path is a guess, not a lock. */
+const DRIFT_WINDOW_RATE_FLOOR = 0.3;
+/** Fewer agreed windows than this and the curve is not established. */
+const DRIFT_MIN_ANCHORS = 4;
+/** A span the linear model already fits — don't add a warp for noise. */
+const DRIFT_MIN_SPAN_MS = 40;
+
+export interface DriftEstimate {
+  anchors: WarpAnchor[];
+  /** max − min anchor correction: how much drift the line failed to explain. */
+  spanMs: number;
+  /** Windows where the two signals agreed, out of those with enough data. */
+  agreedWindows: number;
+  totalWindows: number;
+}
+
+/** GM notes each transcriber class may match. Identity is the anti-aliasing. */
+const DRIFT_CLASSES: { chartNotes: number[]; transcribedNote: number }[] = [
+  { chartNotes: [35, 36], transcribedNote: 35 }, // kick
+  { chartNotes: [37, 38, 40], transcribedNote: 38 }, // snare (+ side stick)
+];
+
+/** Fraction of `times` (sorted) landing within `tol` of some `ref` (sorted). */
+function matchedFraction(times: number[], ref: number[], tol: number): number {
+  if (times.length === 0 || ref.length === 0) return 0;
+  let hits = 0;
+  let j = 0;
+  for (const t of times) {
+    while (j + 1 < ref.length && Math.abs(ref[j + 1] - t) <= Math.abs(ref[j] - t)) j++;
+    if (Math.abs(ref[j] - t) <= tol) hits++;
+  }
+  return hits / times.length;
+}
+
+/**
+ * Continuity-constrained best path through per-window score curves: pick one
+ * delta per window maximizing the summed score, moving at most `maxStepBins`
+ * between neighbours. Windows with no data (all-zero rows) are bridged — the
+ * constraint alone carries the path across them.
+ */
+function driftPath(scores: Float32Array[], maxStepBins: number): Int32Array {
+  const n = scores.length;
+  const m = scores[0]?.length ?? 0;
+  const total = new Float32Array(n * m).fill(-Infinity);
+  const from = new Int32Array(n * m);
+  for (let d = 0; d < m; d++) total[d] = scores[0][d];
+  for (let w = 1; w < n; w++) {
+    for (let d = 0; d < m; d++) {
+      let bestPrev = -Infinity;
+      let bestK = d;
+      const lo = Math.max(0, d - maxStepBins);
+      const hi = Math.min(m - 1, d + maxStepBins);
+      for (let k = lo; k <= hi; k++) {
+        const v = total[(w - 1) * m + k];
+        if (v > bestPrev) {
+          bestPrev = v;
+          bestK = k;
+        }
+      }
+      total[w * m + d] = bestPrev + scores[w][d];
+      from[w * m + d] = bestK;
+    }
+  }
+  const path = new Int32Array(n);
+  let best = -Infinity;
+  for (let d = 0; d < m; d++) {
+    if (total[(n - 1) * m + d] > best) {
+      best = total[(n - 1) * m + d];
+      path[n - 1] = d;
+    }
+  }
+  for (let w = n - 1; w > 0; w--) path[w - 1] = from[w * m + path[w]];
+  return path;
+}
+
+/**
+ * Fit a piecewise drift correction on top of a settled linear alignment.
+ *
+ * Returns null — meaning "the line is the answer, add nothing" — unless a
+ * drift curve is POSITIVELY established: enough windows where the label-aware
+ * transcription match and the onset envelope independently agree on the same
+ * correction, spanning more drift than the linear fit's own noise floor, and
+ * not pinned to the search edge (which smells of a wrong bar, not drift).
+ *
+ * The BASE must already be the right bar — this searches only ±600ms and
+ * trusts the caller (corroborateAlignment) to have settled the bar first.
+ */
+export function estimateDrift(
+  env: OnsetEnvelope,
+  chart: { time: number; midiNote: number }[],
+  transcription: TranscribedNote[],
+  base: { offsetMs: number; tempoScale: number },
+): DriftEstimate | null {
+  if (chart.length === 0 || transcription.length === 0 || env.strength.length === 0) return null;
+
+  const lastChart = chart[chart.length - 1].time;
+  if (lastChart < DRIFT_WINDOW_SEC * 4) return null; // too short to drift
+
+  const deltas: number[] = [];
+  for (let d = -DRIFT_RANGE_MS; d <= DRIFT_RANGE_MS; d += DRIFT_STEP_MS) deltas.push(d / 1000);
+  const m = deltas.length;
+  const maxStepBins = Math.round(DRIFT_MAX_STEP_MS / DRIFT_STEP_MS);
+
+  // Chart and transcription times per class, sorted, mapped through the base.
+  const classes = DRIFT_CLASSES.map((c) => ({
+    chart: chart
+      .filter((n) => c.chartNotes.includes(n.midiNote))
+      .map((n) => n.time)
+      .sort((a, b) => a - b),
+    ref: transcription
+      .filter((n) => n.midiNote === c.transcribedNote)
+      .map((n) => n.time)
+      .sort((a, b) => a - b),
+  })).filter((c) => c.chart.length > 0 && c.ref.length > 0);
+  if (classes.length === 0) return null;
+
+  const beatTimes = chart
+    .filter((n) => BEAT_NOTES.has(n.midiNote))
+    .map((n) => n.time);
+
+  const toAudio = (t: number, deltaSec: number): number =>
+    t * base.tempoScale + base.offsetMs / 1000 + deltaSec;
+
+  const starts: number[] = [];
+  for (let w = 0; w + DRIFT_WINDOW_SEC <= lastChart; w += DRIFT_HOP_SEC) starts.push(w);
+  if (starts.length < DRIFT_MIN_ANCHORS) return null;
+
+  // Per-window score curves for both signals.
+  const labelScores: Float32Array[] = [];
+  const labelUsable: boolean[] = [];
+  const envScores: Float32Array[] = [];
+  for (const w of starts) {
+    const segs = classes.map((c) => ({
+      seg: c.chart.filter((t) => t >= w && t < w + DRIFT_WINDOW_SEC),
+      ref: c.ref,
+    }));
+    const notes = segs.reduce((sum, s) => sum + s.seg.length, 0);
+    const label = new Float32Array(m);
+    for (let d = 0; d < m; d++) {
+      let hits = 0;
+      for (const s of segs) {
+        hits +=
+          matchedFraction(
+            s.seg.map((t) => toAudio(t, deltas[d])),
+            s.ref,
+            DRIFT_MATCH_TOL_SEC,
+          ) * s.seg.length;
+      }
+      label[d] = notes > 0 ? hits / notes : 0;
+    }
+    labelScores.push(label);
+    labelUsable.push(notes >= 6);
+
+    // Envelope: mean onset strength where the window's beat notes land,
+    // min-max normalized per window so loud sections don't dominate the DP.
+    const seg = beatTimes.filter((t) => t >= w && t < w + DRIFT_WINDOW_SEC);
+    const raw = new Float32Array(m);
+    if (seg.length >= 6) {
+      for (let d = 0; d < m; d++) {
+        let sum = 0;
+        let count = 0;
+        for (const t of seg) {
+          const frame = frameForTime(toAudio(t, deltas[d]), env.fps);
+          if (frame >= 0 && frame < env.strength.length) {
+            sum += env.strength[frame];
+            count++;
+          }
+        }
+        raw[d] = count > 0 ? sum / count : 0;
+      }
+      let lo = Infinity;
+      let hi = -Infinity;
+      for (const v of raw) {
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+      }
+      if (hi - lo > 1e-9) for (let d = 0; d < m; d++) raw[d] = (raw[d] - lo) / (hi - lo);
+      else raw.fill(0);
+    }
+    envScores.push(raw);
+  }
+
+  const labelPath = driftPath(labelScores, maxStepBins);
+  const envPath = driftPath(envScores, maxStepBins);
+
+  // Keep only windows where BOTH signals have data, the label match actually
+  // locked, and the two independent paths coincide.
+  const anchors: WarpAnchor[] = [];
+  let usable = 0;
+  const edgeBin = Math.round(30 / DRIFT_STEP_MS); // "pinned to the edge" margin
+  let edgy = 0;
+  for (let w = 0; w < starts.length; w++) {
+    if (!labelUsable[w]) continue;
+    usable++;
+    const labelMs = deltas[labelPath[w]] * 1000;
+    const envMs = deltas[envPath[w]] * 1000;
+    if (labelScores[w][labelPath[w]] < DRIFT_WINDOW_RATE_FLOOR) continue;
+    if (Math.abs(labelMs - envMs) > DRIFT_AGREEMENT_MS) continue;
+    if (labelPath[w] <= edgeBin || labelPath[w] >= m - 1 - edgeBin) edgy++;
+    anchors.push({ chartSec: starts[w] + DRIFT_WINDOW_SEC / 2, extraMs: labelMs });
+  }
+
+  if (anchors.length < DRIFT_MIN_ANCHORS) return null;
+  // A curve hugging the search edge is a wrong-bar symptom, not drift.
+  if (edgy / anchors.length > 0.3) return null;
+
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const a of anchors) {
+    if (a.extraMs < lo) lo = a.extraMs;
+    if (a.extraMs > hi) hi = a.extraMs;
+  }
+  const spanMs = hi - lo;
+  if (spanMs < DRIFT_MIN_SPAN_MS) return null;
+
+  return { anchors, spanMs, agreedWindows: anchors.length, totalWindows: usable };
+}
+
+// ── Drift tracks (candidates for a breathing song with an unsettled bar) ──
+//
+// MEASURED, on Holiday in Cambodia: with real tempo drift, EVERY linear
+// diagnostic goes wrong at once — the onset winner landed 7.1s off (a phrase-
+// level self-similarity), the constant-offset symbolic scan landed half a beat
+// off (a drift-averaged compromise with meaningless phase), and a drift fit
+// seeded from the wrong base happily "corrected" its way to a confident match
+// (warped rate 0.696 at the alias vs 0.716 at the truth — no gate can honestly
+// tell 0.696 from 0.716). So for a breathing song whose bar the two methods do
+// NOT agree on, the machine must not pick. What it CAN do is find the few
+// drift-corrected tracks that fit at all and hand them to the ear — with the
+// warp attached, the preview and scope finally work across the whole song, so
+// one listen settles what no metric can.
+
+/** One plausible drift-corrected alignment for the ear to judge. */
+export interface DriftTrack {
+  offsetMs: number;
+  tempoScale: number;
+  /** Anchors relative to offsetMs, ready to store as `alignment.warp`. */
+  warp: WarpAnchor[];
+  spanMs: number;
+  /** Warped kick/snare match rate — the ranking signal. */
+  labeledRate: number;
+  /** Warped all-notes match rate — comparable to corroboration's matchRate. */
+  allRate: number;
+  agreedWindows: number;
+  totalWindows: number;
+}
+
+/** Warped label-aware match rate over the whole chart (exact, not diff-array). */
+function labeledRateFor(
+  chart: { time: number; midiNote: number }[],
+  transcription: TranscribedNote[],
+  map: (t: number) => number,
+): number {
+  let hits = 0;
+  let total = 0;
+  for (const c of DRIFT_CLASSES) {
+    const ref = transcription
+      .filter((n) => n.midiNote === c.transcribedNote)
+      .map((n) => n.time)
+      .sort((a, b) => a - b);
+    if (ref.length === 0) continue;
+    const times = chart
+      .filter((n) => c.chartNotes.includes(n.midiNote))
+      .map((n) => map(n.time))
+      .sort((a, b) => a - b);
+    hits += matchedFraction(times, ref, DRIFT_MATCH_TOL_SEC) * times.length;
+    total += times.length;
+  }
+  return total > 0 ? hits / total : 0;
+}
+
+/**
+ * The few drift-corrected alignments that plausibly fit a breathing recording,
+ * best first. Empty when the song is too short, the transcription too poor, or
+ * nothing locks — callers fall back to the linear candidate flow.
+ *
+ * One DP over the whole offset span per track: the continuity constraint means
+ * a single run finds the best track through ANY base, so the base does not
+ * have to be guessed beforehand (guessing it is exactly what failed — see the
+ * section comment). Later tracks come from re-running with the previous
+ * winners' tubes masked out, so they are genuinely distinct placements, not
+ * jitter around the first.
+ */
+/**
+ * Pearson correlation between the chart's note-density profile (at a constant
+ * offset) and the transcription's, over 1s bins.
+ *
+ * WHY DENSITY. Every note-level metric aliases on a repetitive song — measured
+ * on Holiday in Cambodia, a placement 10s wrong BEAT the truth on labeled F1
+ * (0.438 vs 0.421) because the transcription's labels are noisy exactly where
+ * the structure is. But the shape of activity over time — a sparse intro
+ * snapping into a dense body, a breakdown, an outro — cannot be faked by
+ * repetition, and needs no labels. Measured on the same song: 0.61–0.64 near
+ * the truth vs 0.35–0.52 at the three phrase aliases. Coarse (the dense body
+ * flattens the top over a few seconds), so it gates the REGION; the label DP
+ * settles the phase within it.
+ */
+function densityCorrelation(
+  chartTimes: number[],
+  refTimes: number[],
+  tempoScale: number,
+  offsetSec: number,
+  spanSec: number,
+): number {
+  const bins = Math.max(1, Math.ceil(spanSec));
+  const a = new Float64Array(bins);
+  const b = new Float64Array(bins);
+  for (const t of chartTimes) {
+    const x = Math.floor(t * tempoScale + offsetSec);
+    if (x >= 0 && x < bins) a[x]++;
+  }
+  for (const t of refTimes) {
+    const x = Math.floor(t);
+    if (x >= 0 && x < bins) b[x]++;
+  }
+  let ma = 0;
+  let mb = 0;
+  for (let i = 0; i < bins; i++) {
+    ma += a[i];
+    mb += b[i];
+  }
+  ma /= bins;
+  mb /= bins;
+  let num = 0;
+  let da = 0;
+  let db = 0;
+  for (let i = 0; i < bins; i++) {
+    num += (a[i] - ma) * (b[i] - mb);
+    da += (a[i] - ma) ** 2;
+    db += (b[i] - mb) ** 2;
+  }
+  const den = Math.sqrt(da * db);
+  return den > 0 ? num / den : 0;
+}
+
+/** Offsets whose density correlation trails the best by more than this are
+ * excluded from the track search. Calibrated on the measured split above —
+ * the truth region sat within 0.03 of the max, the aliases 0.12+ below. */
+const DENSITY_TOLERANCE = 0.06;
+
+export function estimateDriftTracks(
+  env: OnsetEnvelope,
+  chart: { time: number; midiNote: number }[],
+  transcription: TranscribedNote[],
+  tempoScale: number,
+  options: { minOffsetSec?: number; maxOffsetSec?: number; maxTracks?: number } = {},
+): DriftTrack[] {
+  const { minOffsetSec = -6, maxOffsetSec = 16, maxTracks = 3 } = options;
+  if (chart.length === 0 || transcription.length === 0 || env.strength.length === 0) return [];
+  const lastChart = chart[chart.length - 1].time;
+  if (lastChart < DRIFT_WINDOW_SEC * 4) return [];
+
+  // Gate the search to the offset region the density profile supports.
+  const allChartTimes = chart.map((n) => n.time);
+  const allRefTimes = transcription.map((n) => n.time);
+  const spanSec = Math.max(
+    lastChart * tempoScale + maxOffsetSec,
+    allRefTimes.reduce((max, t) => Math.max(max, t), 0),
+  );
+  const corrStep = 0.25;
+  let bestCorr = -Infinity;
+  const corrs: { offsetSec: number; corr: number }[] = [];
+  for (let off = minOffsetSec; off <= maxOffsetSec; off += corrStep) {
+    const corr = densityCorrelation(allChartTimes, allRefTimes, tempoScale, off, spanSec);
+    corrs.push({ offsetSec: off, corr });
+    if (corr > bestCorr) bestCorr = corr;
+  }
+  const allowed = corrs.filter((c) => c.corr >= bestCorr - DENSITY_TOLERANCE);
+  // Pad by ~a beat so the DP can breathe around the region's edges.
+  const gateMinSec = Math.max(minOffsetSec, allowed[0].offsetSec - 0.7);
+  const gateMaxSec = Math.min(maxOffsetSec, allowed[allowed.length - 1].offsetSec + 0.7);
+
+  const centreMs = ((gateMinSec + gateMaxSec) / 2) * 1000;
+  const halfRangeMs = Math.max(DRIFT_RANGE_MS, ((gateMaxSec - gateMinSec) / 2) * 1000);
+  const m = Math.floor((2 * halfRangeMs) / DRIFT_STEP_MS) + 1;
+  const deltaMsAt = (d: number): number => -halfRangeMs + d * DRIFT_STEP_MS;
+  const maxStepBins = Math.round(DRIFT_MAX_STEP_MS / DRIFT_STEP_MS);
+
+  const classes = DRIFT_CLASSES.map((c) => ({
+    chart: chart.filter((n) => c.chartNotes.includes(n.midiNote)).map((n) => n.time),
+    ref: transcription
+      .filter((n) => n.midiNote === c.transcribedNote)
+      .map((n) => n.time)
+      .sort((a, b) => a - b),
+  })).filter((c) => c.chart.length > 0 && c.ref.length > 0);
+  if (classes.length === 0) return [];
+
+  const beatTimes = chart.filter((n) => BEAT_NOTES.has(n.midiNote)).map((n) => n.time);
+  const starts: number[] = [];
+  for (let w = 0; w + DRIFT_WINDOW_SEC <= lastChart; w += DRIFT_HOP_SEC) starts.push(w);
+  if (starts.length < DRIFT_MIN_ANCHORS) return [];
+
+  // Label curves over the wide span, built with a difference array: for each
+  // (note, ref) pair the matching deltas form one contiguous bin range, so the
+  // whole curve is range-increments plus one prefix sum — the naive per-bin
+  // rescan would be ~100× the work at this width. (A note under two refs less
+  // than 2·tol apart counts twice here; that tiny optimism only shapes the
+  // path search — reported rates are recomputed exactly.)
+  const labelScores: Float32Array[] = [];
+  const labelUsable: boolean[] = [];
+  const envScores: Float32Array[] = [];
+  for (const w of starts) {
+    const diff = new Float32Array(m + 1);
+    let notes = 0;
+    for (const c of classes) {
+      for (const t of c.chart) {
+        if (t < w || t >= w + DRIFT_WINDOW_SEC) continue;
+        notes++;
+        const mapped = t * tempoScale + centreMs / 1000;
+        for (const r of c.ref) {
+          const lo = (r - mapped - DRIFT_MATCH_TOL_SEC) * 1000;
+          const hi = (r - mapped + DRIFT_MATCH_TOL_SEC) * 1000;
+          if (hi < -halfRangeMs || lo > halfRangeMs) continue;
+          const b0 = Math.max(0, Math.ceil((lo + halfRangeMs) / DRIFT_STEP_MS));
+          const b1 = Math.min(m - 1, Math.floor((hi + halfRangeMs) / DRIFT_STEP_MS));
+          if (b0 <= b1) {
+            diff[b0] += 1;
+            diff[b1 + 1] -= 1;
+          }
+        }
+      }
+    }
+    const label = new Float32Array(m);
+    let acc = 0;
+    for (let d = 0; d < m; d++) {
+      acc += diff[d];
+      label[d] = notes > 0 ? Math.min(1, acc / notes) : 0;
+    }
+    labelScores.push(label);
+    labelUsable.push(notes >= 6);
+
+    // Envelope curve, min-max normalized per window (same as estimateDrift).
+    const seg = beatTimes.filter((t) => t >= w && t < w + DRIFT_WINDOW_SEC);
+    const raw = new Float32Array(m);
+    if (seg.length >= 6) {
+      for (let d = 0; d < m; d++) {
+        let sum = 0;
+        let count = 0;
+        const deltaSec = deltaMsAt(d) / 1000;
+        for (const t of seg) {
+          const frame = frameForTime(t * tempoScale + centreMs / 1000 + deltaSec, env.fps);
+          if (frame >= 0 && frame < env.strength.length) {
+            sum += env.strength[frame];
+            count++;
+          }
+        }
+        raw[d] = count > 0 ? sum / count : 0;
+      }
+      let lo = Infinity;
+      let hi = -Infinity;
+      for (const v of raw) {
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+      }
+      if (hi - lo > 1e-9) for (let d = 0; d < m; d++) raw[d] = (raw[d] - lo) / (hi - lo);
+      else raw.fill(0);
+    }
+    envScores.push(raw);
+  }
+
+  const tracks: DriftTrack[] = [];
+  // Masked per iteration so each track is a genuinely different placement.
+  const masked = labelScores.map((s) => Float32Array.from(s));
+  const MASK_BINS = Math.round(250 / DRIFT_STEP_MS); // ±250ms tube per winner
+
+  for (let k = 0; k < maxTracks; k++) {
+    const labelPath = driftPath(masked, maxStepBins);
+
+    // Envelope corroboration INSIDE a tube around the label path: the envelope
+    // aliases freely across a span this wide, so it only gets a vote on the
+    // local drift shape, never on the base.
+    const tubeBins = Math.round(DRIFT_RANGE_MS / DRIFT_STEP_MS);
+    const envTube = envScores.map((s, w) => {
+      const out = new Float32Array(m).fill(-1e9);
+      const lo = Math.max(0, labelPath[w] - tubeBins);
+      const hi = Math.min(m - 1, labelPath[w] + tubeBins);
+      for (let d = lo; d <= hi; d++) out[d] = s[d];
+      return out;
+    });
+    const envPath = driftPath(envTube, maxStepBins);
+
+    const agreed: { chartSec: number; extraMs: number }[] = [];
+    let usable = 0;
+    for (let w = 0; w < starts.length; w++) {
+      if (!labelUsable[w]) continue;
+      usable++;
+      if (labelScores[w][labelPath[w]] < DRIFT_WINDOW_RATE_FLOOR) continue;
+      if (Math.abs(deltaMsAt(labelPath[w]) - deltaMsAt(envPath[w])) > DRIFT_AGREEMENT_MS) continue;
+      agreed.push({ chartSec: starts[w] + DRIFT_WINDOW_SEC / 2, extraMs: deltaMsAt(labelPath[w]) });
+    }
+    if (agreed.length < DRIFT_MIN_ANCHORS) break;
+
+    // Centre the track: base = median agreed correction, warp = the rest.
+    const sorted = agreed.map((a) => a.extraMs).sort((a, b) => a - b);
+    const median = sorted[Math.floor(sorted.length / 2)];
+    const offsetMs = centreMs + median;
+    const warp = agreed.map((a) => ({ chartSec: a.chartSec, extraMs: a.extraMs - median }));
+    const map = (t: number): number =>
+      t * tempoScale + (offsetMs + warpExtraMs(warp, t)) / 1000;
+
+    const refTimes = transcription.map((n) => n.time).sort((a, b) => a - b);
+    const chartMapped = chart.map((n) => map(n.time)).sort((a, b) => a - b);
+    const track: DriftTrack = {
+      offsetMs,
+      tempoScale,
+      warp,
+      spanMs: sorted[sorted.length - 1] - sorted[0],
+      labeledRate: labeledRateFor(chart, transcription, map),
+      allRate: matchedFraction(chartMapped, refTimes, 0.025),
+      agreedWindows: agreed.length,
+      totalWindows: usable,
+    };
+    if (track.labeledRate < 0.25) break; // junk from here down
+    tracks.push(track);
+
+    for (let w = 0; w < starts.length; w++) {
+      const lo = Math.max(0, labelPath[w] - MASK_BINS);
+      const hi = Math.min(m - 1, labelPath[w] + MASK_BINS);
+      for (let d = lo; d <= hi; d++) masked[w][d] = -1e9;
+    }
+  }
+
+  return tracks.sort((a, b) => b.labeledRate - a.labeledRate);
+}
+
 // ── Transcription-corroborated alignment ──────────────────────────────
 //
 // The onset aligner correlates a chart against AUDIO ENERGY, so it can only ever
@@ -761,6 +1364,18 @@ export interface CorroboratedAlignment {
   /** For diagnostics: where each method landed, ms. */
   onsetOffsetMs: number;
   symbolicOffsetMs: number;
+  /**
+   * Piecewise drift correction, present only when the recording breathes and
+   * two independent signals traced the same drift curve (see estimateDrift).
+   */
+  warp?: WarpAnchor[];
+  /** How much drift the warp corrects, ms (max − min anchor). */
+  driftSpanMs?: number;
+  /**
+   * When NOT corroborated on a breathing song: the drift-corrected placements
+   * that plausibly fit, for the ear to pick between (see estimateDriftTracks).
+   */
+  tracks?: DriftTrack[];
 }
 
 /**
@@ -785,7 +1400,7 @@ export interface CorroboratedAlignment {
 export function corroborateAlignment(
   env: OnsetEnvelope,
   chart: { time: number; midiNote: number }[],
-  transcriptionTimes: number[],
+  transcription: TranscribedNote[],
   options: { bpm?: number | null; beatsPerBar?: number } = {},
 ): CorroboratedAlignment {
   const { bpm, beatsPerBar = 4 } = options;
@@ -794,7 +1409,7 @@ export function corroborateAlignment(
 
   // No tempo, no bar to reason about, and no way to enumerate alternatives — the
   // transcription can't corroborate what it can't frame. Defer to onset.
-  if (!bpm || transcriptionTimes.length === 0 || chart.length === 0) {
+  if (!bpm || transcription.length === 0 || chart.length === 0) {
     return {
       offsetMs: winner.offsetMs,
       tempoScale: winner.tempoScale,
@@ -805,23 +1420,74 @@ export function corroborateAlignment(
     };
   }
 
-  const sym = symbolicAlignment(
-    chart.map((n) => n.time),
-    transcriptionTimes,
-    winner.tempoScale,
-    { bpm, beatsPerBar },
-  );
+  const chartTimes = chart.map((n) => n.time);
+  const refTimes = transcription.map((n) => n.time).sort((a, b) => a - b);
+  const sym = symbolicAlignment(chartTimes, refTimes, winner.tempoScale, { bpm, beatsPerBar });
 
   const agreementMs = (60 / bpm) * 1000 * CORROBORATION_AGREEMENT_BEATS;
   const agrees = Math.abs(winner.offsetMs - sym.offsetMs) < agreementMs;
-  const corroborated = agrees && sym.matchRate >= CORROBORATION_MATCH_FLOOR;
+  const linearCorroborated = agrees && sym.matchRate >= CORROBORATION_MATCH_FLOOR;
+
+  // Drift may refine an alignment ONLY when the two methods already agree on
+  // the bar. Fitting drift from an unsettled base and then trusting the warped
+  // match was tried and is a trap — measured on Holiday in Cambodia, a drift
+  // fit seeded 7.1s wrong still reached a warped rate of 0.696, indistinguishable
+  // from the truth's 0.716. Consensus first, correction second.
+  if (agrees) {
+    const base = {
+      offsetMs: linearCorroborated ? sym.offsetMs : winner.offsetMs,
+      tempoScale: winner.tempoScale,
+    };
+    const drift = estimateDrift(env, chart, transcription, base);
+    if (drift) {
+      // The floor applies to the WARPED match: a breathing recording can never
+      // match well linearly — that is exactly what kept these songs
+      // uncorroborated — so judge the transcription agreement at the corrected
+      // times. The warp must also actually explain something the line
+      // couldn't, or it is noise.
+      const scaled = chartTimes
+        .map((t) => t * base.tempoScale + (base.offsetMs + warpExtraMs(drift.anchors, t)) / 1000)
+        .sort((a, b) => a - b);
+      const warpedRate = countMatches(scaled, refTimes, 0.025) / scaled.length;
+      if (warpedRate >= CORROBORATION_MATCH_FLOOR && warpedRate > sym.matchRate) {
+        return {
+          offsetMs: base.offsetMs,
+          tempoScale: base.tempoScale,
+          corroborated: true,
+          matchRate: warpedRate,
+          onsetOffsetMs: winner.offsetMs,
+          symbolicOffsetMs: sym.offsetMs,
+          warp: drift.anchors,
+          driftSpanMs: drift.spanMs,
+        };
+      }
+    }
+    return {
+      offsetMs: linearCorroborated ? sym.offsetMs : winner.offsetMs,
+      tempoScale: winner.tempoScale,
+      corroborated: linearCorroborated,
+      matchRate: sym.matchRate,
+      onsetOffsetMs: winner.offsetMs,
+      symbolicOffsetMs: sym.offsetMs,
+    };
+  }
+
+  // No consensus on the bar. If the recording breathes, every linear diagnostic
+  // is compromised at once, so instead of picking, hand back the plausible
+  // drift-corrected placements for the ear to settle — with warps attached, the
+  // preview and scope stay truthful across the whole song.
+  const tracks =
+    onset.breathes && transcription.length > 0
+      ? estimateDriftTracks(env, chart, transcription, winner.tempoScale)
+      : undefined;
 
   return {
-    offsetMs: corroborated ? sym.offsetMs : winner.offsetMs,
+    offsetMs: winner.offsetMs,
     tempoScale: winner.tempoScale,
-    corroborated,
+    corroborated: false,
     matchRate: sym.matchRate,
     onsetOffsetMs: winner.offsetMs,
     symbolicOffsetMs: sym.offsetMs,
+    tracks: tracks && tracks.length > 0 ? tracks : undefined,
   };
 }

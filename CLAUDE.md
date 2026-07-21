@@ -164,6 +164,7 @@ first paint flashes light.
 | `songs:setAnalysisAudio` | invoke | `({id, path \| null})` → `SongMeta` |
 | `songs:canTranscribe` | invoke | → `boolean` (is the Python toolchain present) |
 | `songs:transcribeFromAudio` | invoke | `({audioPath})` → `TranscriptionResult` |
+| `songs:transcriptionNotes` | invoke | `(id)` → `TranscribedNote[] \| null` (cached; corroboration + drift) |
 | `songs:transcribeProgress` | broadcast | → stage string (to the requesting window) |
 | `dialog:pickAudio` / `dialog:pickMidi` | invoke | → `string \| null` |
 | `results:list` | invoke | `(songId)` → `SongResult[]` |
@@ -201,13 +202,17 @@ as a miss would punish the player for the app's ignorance of their kit.
 - `settings.latencyOffsetMs` — GLOBAL, one value for the whole app, from
   calibration. It models *hardware/IPC lag*: your kit, CoreMIDI, the audio
   output path.
-- `song.alignment` (`{offsetMs, tempoScale}`) — PER SONG. It models *the file
-  pair*: where the chart sits in the recording and whether the MIDI's tempo
-  matches it. Needed because a MIDI transcription and a commercial recording
-  have no shared master. Measured on the first real pair: the MIDI is a rigid
-  110.000bpm grid, the recording is ~109.68bpm, and the chart drifts ~600ms
-  apart over the song — enough to make ~64% of it auto-Miss on a constant
-  offset alone.
+- `song.alignment` (`{offsetMs, tempoScale, warp?}`) — PER SONG. It models
+  *the file pair*: where the chart sits in the recording and whether the
+  MIDI's tempo matches it. Needed because a MIDI transcription and a
+  commercial recording have no shared master. Measured on the first real pair:
+  the MIDI is a rigid 110.000bpm grid, the recording is ~109.68bpm, and the
+  chart drifts ~600ms apart over the song — enough to make ~64% of it
+  auto-Miss on a constant offset alone. `warp` is an optional piecewise
+  correction on top of the line, for recordings made without a click track
+  (measured on Holiday in Cambodia: ±600ms of wander around the best possible
+  line — no constant pair can fit it). It is only ever produced by
+  `estimateDrift`/`estimateDriftTracks`, which refuse rather than guess.
 
 Merging them would make calibrating your kit corrupt every song's alignment.
 

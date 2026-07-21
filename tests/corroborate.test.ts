@@ -82,8 +82,12 @@ describe("corroborateAlignment", () => {
     const audioTimes = chart.map((n) => n.time + TRUE_OFFSET);
     const env = onsetEnvelope(clickTrack(audioTimes, 24));
     // The transcription is the same performance in audio time — what a good ADT
-    // pass produces: the notes, correctly placed, whatever their labels.
-    const transcription = audioTimes;
+    // pass produces: the notes, correctly placed and labeled (kick is GM 35 in
+    // the transcriber's vocabulary, snare 38).
+    const transcription = chart.map((n, i) => ({
+      time: audioTimes[i],
+      midiNote: n.midiNote === 36 ? 35 : 38,
+    }));
 
     const r = corroborateAlignment(env, chart, transcription, { bpm });
     expect(r.corroborated).toBe(true);
@@ -96,7 +100,10 @@ describe("corroborateAlignment", () => {
     const audioTimes = chart.map((n) => n.time + TRUE_OFFSET);
     const env = onsetEnvelope(clickTrack(audioTimes, 24));
     const rand = rng(5);
-    const garbage = Array.from({ length: 60 }, () => rand() * 24);
+    const garbage = Array.from({ length: 60 }, (_, i) => ({
+      time: rand() * 24,
+      midiNote: i % 2 === 0 ? 35 : 38,
+    }));
 
     const r = corroborateAlignment(env, chart, garbage, { bpm });
     expect(r.corroborated).toBe(false);
@@ -111,7 +118,10 @@ describe("corroborateAlignment", () => {
     // is internally consistent, but they point at different bars, so the machine
     // must NOT apply — this is the case only an ear settles.
     const beat = 60 / bpm;
-    const transcription = chart.map((n) => n.time + 3.0 + 4 * beat);
+    const transcription = chart.map((n) => ({
+      time: n.time + 3.0 + 4 * beat,
+      midiNote: n.midiNote === 36 ? 35 : 38,
+    }));
 
     const r = corroborateAlignment(env, chart, transcription, { bpm });
     expect(r.corroborated).toBe(false);
@@ -121,7 +131,11 @@ describe("corroborateAlignment", () => {
     const chart = groove(bpm, 8);
     const audioTimes = chart.map((n) => n.time + 1.0);
     const env = onsetEnvelope(clickTrack(audioTimes, 20));
-    const r = corroborateAlignment(env, chart, audioTimes, { bpm: null });
+    const transcription = chart.map((n, i) => ({
+      time: audioTimes[i],
+      midiNote: n.midiNote === 36 ? 35 : 38,
+    }));
+    const r = corroborateAlignment(env, chart, transcription, { bpm: null });
     expect(r.corroborated).toBe(false);
   });
 

@@ -20,7 +20,7 @@ import * as results from "../services/results-service.js";
 import * as transcription from "../services/transcription-service.js";
 import { pickAudioFile, pickMidiFile } from "../dialogs.js";
 import { logger } from "../logger.js";
-import type { JudgmentBreakdown, DrumType } from "../../shared/types.js";
+import type { JudgmentBreakdown, DrumType, WarpAnchor } from "../../shared/types.js";
 
 function asRecord(value: unknown): Record<string, unknown> {
   if (typeof value !== "object" || value === null) {
@@ -41,6 +41,32 @@ function asNumber(value: unknown, field: string): number {
     throw new Error(`Expected number for "${field}".`);
   }
   return value;
+}
+
+/**
+ * Validate an optional warp: ascending finite anchors within sane bounds, or
+ * absent. Bounds are generous versions of the estimator's own limits — a warp
+ * outside them is corrupt data, not an exotic song.
+ */
+function asWarp(value: unknown): WarpAnchor[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value)) throw new Error("Expected an array for alignment.warp.");
+  if (value.length > 500) throw new Error("alignment.warp has implausibly many anchors.");
+  let prev = -Infinity;
+  const anchors: WarpAnchor[] = [];
+  for (const entry of value) {
+    const a = asRecord(entry);
+    const chartSec = asNumber(a.chartSec, "warp.chartSec");
+    const extraMs = asNumber(a.extraMs, "warp.extraMs");
+    if (!Number.isFinite(chartSec) || !Number.isFinite(extraMs) || chartSec < 0) {
+      throw new Error("Warp anchors must be finite with chartSec >= 0.");
+    }
+    if (Math.abs(extraMs) > 2000) throw new Error(`Implausible warp correction: ${extraMs}ms`);
+    if (chartSec <= prev) throw new Error("Warp anchors must have ascending chartSec.");
+    prev = chartSec;
+    anchors.push({ chartSec, extraMs });
+  }
+  return anchors.length > 0 ? anchors : undefined;
 }
 
 /** Broadcast to every open window. */
@@ -100,14 +126,15 @@ export function registerHandlers(): void {
     });
   });
 
-  // Transcribed onset times for a song, to corroborate its alignment. The heavy
-  // lifting (and caching) is in the service; here we only resolve the song's
-  // audio path and forward progress to the requesting window.
-  ipcMain.handle("songs:transcriptionOnsets", async (event, arg: unknown) => {
+  // Transcribed notes (time + drum class) for a song, to corroborate its
+  // alignment and estimate drift. The heavy lifting (and caching) is in the
+  // service; here we only resolve the song's audio path and forward progress to
+  // the requesting window.
+  ipcMain.handle("songs:transcriptionNotes", async (event, arg: unknown) => {
     const id = asString(arg, "id");
     const song = await library.getSong(id);
     const audioPath = path.join(library.getSongDir(id), song.audioFile);
-    return transcription.transcriptionOnsetsForSong(
+    return transcription.transcriptionNotesForSong(
       library.getSongDir(id),
       audioPath,
       (stage) => {
@@ -137,6 +164,7 @@ export function registerHandlers(): void {
       tempoScale: asNumber(alignment.tempoScale, "tempoScale"),
       source,
       confidence: asNumber(alignment.confidence, "confidence"),
+      warp: asWarp(alignment.warp),
     });
   });
 

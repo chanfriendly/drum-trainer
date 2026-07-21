@@ -18,8 +18,8 @@
  * offset.
  */
 
-import type { SongWithChart } from "../../shared/types.js";
-import { corroborateAlignment, onsetEnvelope } from "./alignment.js";
+import type { SongWithChart, WarpAnchor } from "../../shared/types.js";
+import { corroborateAlignment, onsetEnvelope, type DriftTrack } from "./alignment.js";
 import { loadMixPcm } from "./audio.js";
 
 export interface CorroborationOutcome {
@@ -31,6 +31,15 @@ export interface CorroborationOutcome {
   matchRate: number;
   onsetOffsetMs: number;
   symbolicOffsetMs: number;
+  /** Piecewise drift correction, when the recording breathes. See estimateDrift. */
+  warp?: WarpAnchor[];
+  /** How much drift the warp corrects, ms. */
+  driftSpanMs?: number;
+  /**
+   * When uncorroborated on a breathing song: drift-corrected placements for
+   * the ear to pick between. See estimateDriftTracks.
+   */
+  tracks?: DriftTrack[];
 }
 
 /**
@@ -49,11 +58,11 @@ export async function corroborateSong(
     ? window.drumTrainer.songs.onTranscribeProgress(onProgress)
     : undefined;
   try {
-    const onsets = await window.drumTrainer.songs.transcriptionOnsets(song.id);
-    if (onsets === null) return null; // toolchain not installed
+    const notes = await window.drumTrainer.songs.transcriptionNotes(song.id);
+    if (notes === null) return null; // toolchain not installed
 
     const env = onsetEnvelope(await loadMixPcm(song));
-    const r = corroborateAlignment(env, song.chart, onsets, { bpm: song.bpm });
+    const r = corroborateAlignment(env, song.chart, notes, { bpm: song.bpm });
     return {
       corroborated: r.corroborated,
       offsetMs: r.offsetMs,
@@ -61,6 +70,9 @@ export async function corroborateSong(
       matchRate: r.matchRate,
       onsetOffsetMs: r.onsetOffsetMs,
       symbolicOffsetMs: r.symbolicOffsetMs,
+      warp: r.warp,
+      driftSpanMs: r.driftSpanMs,
+      tracks: r.tracks,
     };
   } finally {
     unsubscribe?.();
@@ -85,6 +97,7 @@ export async function corroborateAndApply(
       tempoScale: outcome.tempoScale,
       source: "auto",
       confidence: outcome.matchRate,
+      warp: outcome.warp,
     });
   }
   return outcome;
