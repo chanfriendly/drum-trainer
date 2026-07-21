@@ -73,19 +73,23 @@ export function AlignmentScope({
     const baseline = HEIGHT - 14; // leave a lane at the bottom for the time axis
 
     // ── envelope profile ──────────────────────────────────────────────
-    // Standardized to mean 0 / stdev 1; clamp the tall peaks so one transient
-    // doesn't flatten everything else, and draw only what's on screen.
-    const firstFrame = Math.max(0, Math.floor((viewStartSec * fps) - fps));
+    // Standardized to mean 0 / stdev 1; clamp so one loud transient doesn't
+    // flatten the rest (~2.5 stdev makes a normal drum hit fill most of the
+    // height), and draw only what's on screen. A filled area in a bright cool
+    // grey reads as "the audio" behind the coloured markers — it must be legible,
+    // since lining the markers up on these peaks is the entire point.
+    const firstFrame = Math.max(0, Math.floor(viewStartSec * fps - fps));
     const lastFrame = Math.min(strength.length - 1, Math.ceil((viewStartSec + windowSec) * fps + fps));
-    ctx.fillStyle = "#2a2a35";
+    const heightFor = (f: number) => Math.max(0, Math.min(1, strength[f] / 2.5)) * (baseline - 6);
+    ctx.fillStyle = "rgba(124, 138, 166, 0.85)";
+    ctx.beginPath();
+    ctx.moveTo(xForTime(timeOfFrame(firstFrame, fps)), baseline);
     for (let f = firstFrame; f <= lastFrame; f++) {
-      const t = timeOfFrame(f, fps);
-      const x = xForTime(t);
-      if (x < -2 || x > cssWidth + 2) continue;
-      const norm = Math.max(0, Math.min(1, strength[f] / 4)); // clamp at 4 stdev
-      const h = norm * (baseline - 6);
-      ctx.fillRect(x, baseline - h, Math.max(1, cssWidth / (windowSec * fps)), h);
+      ctx.lineTo(xForTime(timeOfFrame(f, fps)), baseline - heightFor(f));
     }
+    ctx.lineTo(xForTime(timeOfFrame(lastFrame, fps)), baseline);
+    ctx.closePath();
+    ctx.fill();
 
     ctx.strokeStyle = "#3a3a48";
     ctx.lineWidth = 1;
@@ -95,8 +99,11 @@ export function AlignmentScope({
     ctx.stroke();
 
     // ── markers ───────────────────────────────────────────────────────
+    // Slightly translucent so an envelope peak shows THROUGH an aligned marker —
+    // that's how you tell "sitting on a hit" from "sitting on nothing".
     const drawMarks = (times: number[], color: string, top: number) => {
       ctx.strokeStyle = color;
+      ctx.globalAlpha = 0.8;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       for (const t of times) {
@@ -107,6 +114,7 @@ export function AlignmentScope({
         ctx.lineTo(x, baseline);
       }
       ctx.stroke();
+      ctx.globalAlpha = 1;
     };
     // Snare behind, kick in front — kick is the anchor you align to first.
     drawMarks(snareTimes, DRUM_COLORS.snare, 20);
