@@ -1,29 +1,47 @@
 # Progress
 
 > Read this before doing anything else. Update it before you stop.
-> Last updated: 2026-07-19 (transcription-corroborated auto-alignment in the app)
+> Last updated: 2026-07-21 (corroboration verified in-app; ffmpeg fix; visual scope)
 
-## Verify this next (the one unfinished thread)
+## Syncing: where it stands (the active workstream)
 
-**Transcription-corroborated auto-alignment is built but not GUI click-tested.**
-The engine is proven (100 tests + the correct/deferred split on all ten real
-songs) and the app cold-launches clean with the new IPC registered, but the live
-round-trip has not been clicked. To confirm in a fresh `npm run dev`:
+Making a good chart actually line up with a recording is the current focus. Three
+things landed and are verified in the PACKAGED app:
 
-1. Open a human-charted song in **Sync** → **Auto-align**. First run transcribes
-   (~1 min, shows "Transcribing…"), then caches. For **D Is for Dangerous** the
-   cache is pre-seeded, so it's instant and must show **"Confirmed by
-   transcription."** (offset ~−1583ms).
-2. **Import** a new song with only audio you also have a `.mid` for — after the
-   import toast, it should auto-align in the background and toast "Aligned …
-   automatically" when corroborated. Disagreeing songs stay "Not synced".
-3. Un-synced songs already in the library (Back to Black would corroborate; the
-   rest of the ten won't) only auto-align via a Sync Auto-align — the import
-   trigger fires on NEW imports, there is no library-mount sweep (deliberate: it
-   would spin up minutes of demucs on every open).
+1. **Transcription-corroborated auto-alignment** — Auto-align takes a drum
+   transcription's second opinion; when it and the onset aligner agree on the
+   bar, it applies and shows **"Confirmed by transcription"**. Confirmed live: D
+   Is for Dangerous reads 74% and pins correctly. About half the ten corroborate;
+   the rest stay "too close to call" for the ear.
+2. **The packaged-app ffmpeg bug is fixed** (`childEnv`). A Finder-launched app
+   had a bare PATH, so the Python toolchain couldn't find ffmpeg and EVERY
+   transcription failed with "Could not read audio" — silently breaking
+   corroboration. Now prepends `/opt/homebrew/bin` + `/usr/local/bin`. Without
+   this the whole feature is dead in a packaged build; keep it.
+3. **Visual alignment scope in Sync** (`alignment-scope.tsx`) — the recording's
+   onset envelope drawn as a filled profile with the chart's kick/snare markers
+   over it; drag to slide onto the peaks, scrub/zoom. Cold-launch verified: the
+   envelope reads clearly, markers land on peaks when aligned and slide off when
+   dragged. This is the tool for the "too close to call" songs the maths can't
+   settle.
 
-If it works, strike this section. If the toast/badge don't appear, check the
-`songs:transcriptionOnsets` IPC and `logs/` for the transcription spawn.
+**Still open on syncing** (candidate next steps, not yet built):
+- The other two levers from the plan: **smarter candidate shortlist** (feed the
+  transcription's own offsets into the list even when it doesn't fully
+  corroborate) and **better preview** (auto-start at a fill, fast A/B).
+- **I Wanna Be Your Lover** remains the one song no method resolves — genuinely
+  ambiguous (offset 0 vs +6 vs +12 all plausible); needs the scope + ear.
+- **Chart-longer-than-recording** (D Is for Dangerous: 139.7s chart vs 134.8s
+  audio) makes notes scroll past the music's end. Not a bug — a version mismatch.
+  Optionally trim chart notes past the audio duration.
+
+## Note on running the packaged app
+
+Launch **from /Applications**, never by mounting a `.dmg` and running off the
+volume — that trap wasted a session (the user kept launching a stale July-17
+build from a mounted DMG). Rebuild + install with:
+`npm run dist:mac && ditto "release/mac-arm64/Drum Trainer.app" "/Applications/Drum Trainer.app"`
+(app must be quit first). Locally built = no quarantine, opens normally.
 
 ## Current status
 
