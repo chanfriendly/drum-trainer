@@ -54,6 +54,23 @@ export function findToolchain(): Toolchain | null {
   return null;
 }
 
+/**
+ * Environment for the spawned Python, with Homebrew's bin dirs on PATH.
+ *
+ * madmom and demucs decode audio by shelling out to `ffmpeg`. A GUI-launched
+ * macOS app inherits a bare PATH (`/usr/bin:/bin:…`) — NOT the shell PATH — so
+ * ffmpeg at `/opt/homebrew/bin` is invisible and every transcription dies with
+ * "Could not read audio". (It worked in `npm run dev` only because a terminal
+ * launch does inherit the shell PATH.) Prepending the standard Homebrew bins
+ * fixes it for both Apple-Silicon (`/opt/homebrew`) and Intel (`/usr/local`)
+ * without assuming a login shell.
+ */
+function childEnv(): NodeJS.ProcessEnv {
+  const extra = ["/opt/homebrew/bin", "/usr/local/bin"];
+  const current = process.env.PATH ?? "";
+  return { ...process.env, PATH: [...extra, current].filter(Boolean).join(":") };
+}
+
 export const SETUP_HELP =
   "Chart generation needs a one-time Python setup that is too large to ship " +
   "inside the app (~2GB of model tooling).\n\n" +
@@ -87,7 +104,9 @@ export async function transcribeFromAudio(
   logger.info("transcribe", "Starting", { audio: path.basename(audioPath), outDir });
 
   return new Promise<TranscriptionResult>((resolve, reject) => {
-    const child = spawn(toolchain.python, [toolchain.script, audioPath, outDir]);
+    const child = spawn(toolchain.python, [toolchain.script, audioPath, outDir], {
+      env: childEnv(),
+    });
 
     let stdout = "";
     let stderr = "";
