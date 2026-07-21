@@ -26,9 +26,12 @@ import {
   describeShift,
   onsetEnvelope,
   type AlignmentAnalysis,
+  type OnsetEnvelope,
 } from "../lib/alignment.js";
-import { AlignmentPreview, loadAnalysisPcm } from "../lib/audio.js";
+import { AlignmentPreview, loadAnalysisPcm, loadMixPcm } from "../lib/audio.js";
 import { corroborateSong } from "../lib/auto-align.js";
+import { AlignmentScope } from "../components/alignment-scope.js";
+import { DRUM_COLORS } from "../lib/drums.js";
 
 /** Beat-carrying notes — what the preview clicks on. Hats would be a blur. */
 const BEAT_NOTES = new Set([35, 36, 38, 40]);
@@ -105,6 +108,10 @@ function SyncEditor({
   const [corroborated, setCorroborated] = useState(false);
   // Stage line while a first-time transcription runs during Auto-align.
   const [corroborateStage, setCorroborateStage] = useState<string | null>(null);
+  // The recording's onset envelope, for the visual scope. Loaded once per song.
+  const [scopeEnv, setScopeEnv] = useState<OnsetEnvelope | null>(null);
+  const [viewStartSec, setViewStartSec] = useState(0);
+  const [windowSec, setWindowSec] = useState(8);
   const queryClient = useQueryClient();
 
   const preview = useRef(new AlignmentPreview());
@@ -117,6 +124,40 @@ function SyncEditor({
     () => song.chart.filter((n) => BEAT_NOTES.has(n.midiNote)).map((n) => n.time),
     [song.chart],
   );
+  // Kick and snare split out for the scope's two marker colours.
+  const kickTimes = useMemo(
+    () => song.chart.filter((n) => n.midiNote === 35 || n.midiNote === 36).map((n) => n.time),
+    [song.chart],
+  );
+  const snareTimes = useMemo(
+    () => song.chart.filter((n) => n.midiNote === 37 || n.midiNote === 38 || n.midiNote === 40).map((n) => n.time),
+    [song.chart],
+  );
+  const audioDurationSec = scopeEnv ? scopeEnv.strength.length / scopeEnv.fps : song.duration;
+
+  // Decode the MIX once and build its onset envelope for the scope. The mix, not
+  // a stem, so the picture matches what plays. An aid, not load-bearing: if it
+  // fails, Sync still works without the visual.
+  useEffect(() => {
+    let cancelled = false;
+    setScopeEnv(null);
+    void (async () => {
+      try {
+        const env = onsetEnvelope(await loadMixPcm(song));
+        if (cancelled) return;
+        setScopeEnv(env);
+        // Open on the first charted beat, where alignment is easiest to read.
+        const firstAt = (beatTimes[0] ?? 0) * song.alignment.tempoScale + song.alignment.offsetMs / 1000;
+        setViewStartSec(Math.max(0, firstAt - windowSec / 2));
+      } catch {
+        // Leave scopeEnv null; the scope section shows nothing and Sync is fine.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [song.id]);
 
   // A bar is the natural nudge unit because the ambiguity IS bar-shaped.
   // Without a tempo we can't size one, so fall back to a beat-ish 500ms and say so.
@@ -414,6 +455,69 @@ function SyncEditor({
                   </span>
                 </div>
               )}
+            </div>
+          )}
+        </section>
+
+        <section className="rounded-xl border border-border-subtle bg-surface-raised p-5">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <div className="text-sm font-medium">See the alignment</div>
+              <p className="mt-1 text-xs text-text-muted">
+                The grey profile is the recording&apos;s hits; the lines are the chart&apos;s{" "}
+                <span style={{ color: DRUM_COLORS.kick }}>kicks</span> and{" "}
+                <span style={{ color: DRUM_COLORS.snare }}>snares</span>. Drag to slide them onto the
+                peaks; scrub to move through the song. A fill or the first hit is easiest to judge.
+              </p>
+            </div>
+          </div>
+          {scopeEnv ? (
+            <div className="mt-3 space-y-2">
+              <AlignmentScope
+                envelope={scopeEnv}
+                kickTimes={kickTimes}
+                snareTimes={snareTimes}
+                offsetMs={offsetMs}
+                tempoScale={tempoScale}
+                viewStartSec={viewStartSec}
+                windowSec={windowSec}
+                onNudge={(d) => nudge(d)}
+              />
+              <div className="flex items-center gap-3">
+                <input
+                  type="range"
+                  min={0}
+                  max={Math.max(0.1, audioDurationSec - windowSec)}
+                  step={0.1}
+                  value={Math.min(viewStartSec, Math.max(0, audioDurationSec - windowSec))}
+                  onChange={(e) => setViewStartSec(Number(e.target.value))}
+                  className="h-1 flex-1 accent-drum-hihat"
+                  aria-label="Scrub through the song"
+                />
+                <div className="flex shrink-0 gap-1">
+                  {[4, 8, 20].map((w) => (
+                    <Button
+                      key={w}
+                      variant={windowSec === w ? "accent" : "ghost"}
+                      onClick={() => setWindowSec(w)}
+                    >
+                      {w}s
+                    </Button>
+                  ))}
+                </div>
+              </div>
+              <Button
+                onClick={() => {
+                  const at = (beatTimes[0] ?? 0) * tempoScale + offsetMs / 1000;
+                  setViewStartSec(Math.max(0, at - windowSec / 2));
+                }}
+              >
+                Jump to first hit
+              </Button>
+            </div>
+          ) : (
+            <div className="mt-3">
+              <Spinner label="Reading the recording…" />
             </div>
           )}
         </section>
