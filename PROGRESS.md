@@ -1,7 +1,26 @@
 # Progress
 
 > Read this before doing anything else. Update it before you stop.
-> Last updated: 2026-07-21 (piecewise drift alignment / warp — NOT yet heard in-app)
+> Last updated: 2026-07-22 (stale-build trap struck again; new build installed; drop dead → v2)
+
+## 2026-07-22: the first warp "test" never tested the warp
+
+The user played Holiday in Cambodia and drop dead and reported both "off —
+picking up other instruments as drums". Diagnosis: **the installed app was
+built Jul 21 09:12, BEFORE the warp work landed** (the stale-build trap below,
+second strike — check `stat -f "%Sm" "/Applications/Drum Trainer.app/Contents/Resources/app.asar"`
+against `git log` before trusting any in-app report). What was actually heard:
+
+- **Holiday**: the old broken auto alignment (+2033ms at the pinned 1.028
+  scale) still saved on the song. Nothing warp-related was in the build.
+- **drop dead**: the v1 stem-transcribed chart with its KNOWN phantom notes
+  (first note 11.44s, 89 crashes). The v2 gated chart that fixes exactly this
+  had been sitting in `~/Downloads/adtof-charts/` since 07-19, never imported.
+  **Swapped in via the app's own parseChart** (1133 notes, first 43.06s, 47
+  crashes, now badged Generated; song.json backed up beside it).
+
+Current build (with warp) installed to /Applications 2026-07-22 21:51 and
+relaunched. **Retest is the top item — see What's next #0.**
 
 ## Syncing: where it stands (the active workstream)
 
@@ -323,10 +342,18 @@ practice-groove kit is pleasant to drum against.
 
 Prioritised. The top item is the real project now.
 
-0. **Hear the warp on Holiday in Cambodia** (see "Still open on syncing" above).
-   Auto-align → re-transcribes once → pick a drift-corrected candidate by ear →
-   save → play on the kit. Also worth one listen: a corroborated song (D Is for
-   Dangerous) to confirm nothing regressed audibly.
+0. **Retest, on the NEW build (installed 2026-07-22 21:51).**
+   - *Holiday in Cambodia*: open Sync → Auto-align (re-transcribes once, ~1
+     min, to build the labeled cache) → it will offer drift-corrected
+     candidates → preview each, pick the one whose clicks land on the drums →
+     save → play. Its currently saved alignment is still the old broken one
+     until this is done.
+   - *drop dead*: chart is now v2 (phantom intro kicks and over-triggered
+     crashes gone). Alignment saved at ~0 is correct; just play it. If it
+     still "adds beats", that is now genuinely chart quality — the tuning
+     workstream (eval harness) is the lever, not alignment.
+   - Also worth one listen: a corroborated song (D Is for Dangerous) to
+     confirm nothing regressed audibly.
 1. **Drive "Audio only…" by hand once, then play the result.** The flow is
    verified through IPC but the native file-picker step is not, and no generated
    chart has been played on a kit. Pick a song you have only audio for; expect
