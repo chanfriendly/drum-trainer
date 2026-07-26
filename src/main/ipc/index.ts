@@ -20,7 +20,8 @@ import * as results from "../services/results-service.js";
 import * as transcription from "../services/transcription-service.js";
 import { pickAudioFile, pickMidiFile } from "../dialogs.js";
 import { logger } from "../logger.js";
-import type { JudgmentBreakdown, DrumType, WarpAnchor } from "../../shared/types.js";
+import type { Difficulty, JudgmentBreakdown, DrumType, WarpAnchor } from "../../shared/types.js";
+import { DIFFICULTY_ORDER } from "../../shared/difficulty.js";
 
 function asRecord(value: unknown): Record<string, unknown> {
   if (typeof value !== "object" || value === null) {
@@ -195,6 +196,12 @@ export function registerHandlers(): void {
       totalNotes: asNumber(r.totalNotes, "totalNotes"),
       overall: r.overall as JudgmentBreakdown,
       perDrum: r.perDrum as Record<DrumType, JudgmentBreakdown>,
+      // Validated rather than cast: an unrecognised tier would silently pool a
+      // run into the wrong leaderboard, and "Expert" is the safe reading of a
+      // caller that didn't say (it is what every pre-tier result was).
+      difficulty: DIFFICULTY_ORDER.includes(r.difficulty as Difficulty)
+        ? (r.difficulty as Difficulty)
+        : "Expert",
     });
   });
 

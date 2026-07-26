@@ -19,11 +19,12 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Loader2Icon, PauseIcon, PlayIcon, XIcon } from "lucide-react";
 
 import type {
+  Difficulty,
   DrumType,
   HitWindows,
   Judgment,
@@ -31,6 +32,7 @@ import type {
   ResultInput,
   SongWithChart,
 } from "../../shared/types.js";
+import { reduceToDifficulty } from "../../shared/difficulty.js";
 import { Button, useToast } from "../components/ui.js";
 import { DRUM_COLORS, DRUM_COLORS_DIM, DRUM_LABELS, DRUM_TYPES } from "../lib/drums.js";
 import { drawDrumIcon } from "../lib/drum-icons.js";
@@ -111,6 +113,12 @@ export function finalAccuracy(b: JudgmentBreakdown, totalNotes: number): number 
   return Math.min(100, (weighted / totalNotes) * 100);
 }
 
+/** m:ss for the HUD clock. Not used for judging — display only. */
+function formatClock(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
 /**
  * Running accuracy for the HUD — over notes RESOLVED so far, not the whole song.
  *
@@ -129,6 +137,7 @@ export function runningAccuracy(b: JudgmentBreakdown): number {
 
 export function GameplayView() {
   const { songId } = useParams({ from: "/gameplay/$songId" });
+  const { difficulty } = useSearch({ from: "/gameplay/$songId" });
   const navigate = useNavigate();
 
   const songQuery = useQuery({
@@ -152,10 +161,10 @@ export function GameplayView() {
     );
   }
 
-  return <GameplayCanvas song={songQuery.data} />;
+  return <GameplayCanvas song={songQuery.data} difficulty={difficulty} />;
 }
 
-function GameplayCanvas({ song }: { song: SongWithChart }) {
+function GameplayCanvas({ song, difficulty }: { song: SongWithChart; difficulty: Difficulty }) {
   const navigate = useNavigate();
   const toast = useToast();
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -173,6 +182,16 @@ function GameplayCanvas({ song }: { song: SongWithChart }) {
   const [displayScore, setDisplayScore] = useState(0);
   const [displayCombo, setDisplayCombo] = useState(0);
   const [displayAccuracy, setDisplayAccuracy] = useState(100);
+  /**
+   * Elapsed audio time, shown in the HUD.
+   *
+   * Exists so a player can SAY WHERE a problem is. "The hi-hat sounds wrong"
+   * is unactionable; "the hi-hat sounds wrong at 1:12" points a probe at four
+   * bars. Ticks at ~4Hz rather than per-frame — this is a clock to read aloud,
+   * not part of judging, and re-rendering the HUD 60 times a second to animate
+   * a seconds counter would be pure waste.
+   */
+  const [displayTime, setDisplayTime] = useState(0);
 
   const scoreRef = useRef(0);
   const comboRef = useRef(0);
@@ -190,17 +209,27 @@ function GameplayCanvas({ song }: { song: SongWithChart }) {
    */
   const notesRef = useRef<NoteState[]>([]);
   const totalNotes = useMemo(() => {
-    notesRef.current = song.chart
+    // Order matters: map to lanes FIRST (which drops unmapped notes), then
+    // thin. Difficulty reduction is per-lane, so it has to see the same lanes
+    // the player is actually judged on — thinning raw MIDI numbers would spend
+    // the reduction budget on notes the kit can't trigger and that get dropped
+    // a step later anyway.
+    const mapped = song.chart
       .filter((n) => n.midiNote in midiMapping)
       .map((n) => ({
-        audioTime: chartTimeToAudioTime(n.time, song.alignment),
+        time: chartTimeToAudioTime(n.time, song.alignment),
         drumType: midiMapping[n.midiNote],
-        judged: false,
-        judgment: null as Judgment | null,
       }))
-      .sort((a, b) => a.audioTime - b.audioTime);
+      .sort((a, b) => a.time - b.time);
+
+    notesRef.current = reduceToDifficulty(mapped, difficulty).map((n) => ({
+      audioTime: n.time,
+      drumType: n.drumType,
+      judged: false,
+      judgment: null as Judgment | null,
+    }));
     return notesRef.current.length;
-  }, [song.chart, song.alignment, midiMapping]);
+  }, [song.chart, song.alignment, midiMapping, difficulty]);
 
   /**
    * Cursor into notesRef: everything before it is resolved and in the past.
@@ -347,6 +376,9 @@ function GameplayCanvas({ song }: { song: SongWithChart }) {
       }
 
       floatsRef.current = floatsRef.current.filter((f) => now - f.born < 600);
+      setDisplayTime((prev) =>
+        Math.abs(currentTime - prev) >= 0.25 ? currentTime : prev,
+      );
       draw(ctx, canvas, currentTime, now);
       frameRef.current = requestAnimationFrame(tick);
     };
@@ -529,6 +561,7 @@ function GameplayCanvas({ song }: { song: SongWithChart }) {
       totalNotes,
       overall: { ...overallRef.current },
       perDrum: { ...perDrumRef.current },
+      difficulty,
     };
 
     try {
@@ -603,6 +636,7 @@ function GameplayCanvas({ song }: { song: SongWithChart }) {
           <span className="max-w-40 truncate text-sm text-text-muted">{song.name}</span>
         </div>
         <div className="flex items-center gap-6">
+          <Stat label="TIME" value={formatClock(displayTime)} />
           <Stat label="COMBO" value={`${displayCombo}x`} />
           <Stat label="ACCURACY" value={`${displayAccuracy.toFixed(1)}%`} />
           <Stat label="SCORE" value={displayScore.toLocaleString()} />

@@ -1,7 +1,49 @@
 # Progress
 
 > Read this before doing anything else. Update it before you stop.
-> Last updated: 2026-07-22 (stale-build trap struck again; new build installed; drop dead → v2)
+> Last updated: 2026-07-26 (difficulty tiers landed, unverified in the GUI)
+
+## 2026-07-26: difficulty tiers — Easy/Medium/Hard/Expert on every song
+
+**The report that started it:** a generated chart (Olivia Rodrigo, *expectations*)
+was "physically impossible to play". Measured, it was not — 0 same-lane
+collisions, never more than 3 limbs at once, hi-hat at a routine 4.5 Hz, exactly
+one gap under 77ms in the whole song. What was true is that it is **8.28
+notes/sec** and there was no lighter version of anything: `difficultyFor` only
+ever computed a *label*, so every chart the app produced was Expert-only.
+
+**Built:** `src/shared/difficulty.ts` — `reduceToDifficulty(notes, tier)`, pure,
+12 tests. Per-lane keep-fractions (hi-hat thinned hardest, snare backbeat last,
+crashes never) applied by min-gap bisection. Reduction happens **on load in the
+renderer, not at import**, so the existing library gets tiers with no migration
+and the algorithm can improve without re-importing anything.
+
+**Two traps found by running it on the real chart rather than trusting the unit
+tests** — both are in the code comments, don't re-derive them:
+- Min-gap thinning is a **step function**. On an evenly-spaced quarter-note
+  kick there is no gap that keeps 90%, so taking the first step at-or-below
+  target cut the kick in half at Hard and made Hard and Medium identical. It
+  now picks whichever neighbouring step is *closer* to target. Regression test
+  covers it.
+- `availableDifficulties` (since removed) labelled a chart that couldn't be
+  thinned "Easy" — it walked easiest-first and kept the first of each identical
+  group. A full-density chart being labelled the gentle one is exactly backwards.
+
+**Scoring is per tier, not pooled.** `SongResult.difficulty` records what was
+played; library "best" and the results-screen Best badge are both scoped to a
+tier. Pooling them would let Expert win permanently on note count alone and no
+easier run could ever be a personal best. Pre-tier results read as Expert, which
+is what all of them were.
+
+Measured on *expectations* (217s): Expert 1793 notes / 8.28 per sec, Hard 1343 /
+6.20, Medium 1097 / 5.07, Easy 721 / 3.33. Instants-to-react-to falls 5.05 →
+2.88.
+
+**NOT VERIFIED: none of this has been seen running.** Type-check clean, 122
+tests, `npm run build` succeeds — that is all. Screen-access to drive the app
+was denied this session, so the difficulty picker in the library header, the
+click-through to gameplay, and the on-screen note count at each tier are all
+unconfirmed. See What's next #0.
 
 ## 2026-07-22: the first warp "test" never tested the warp
 
@@ -145,6 +187,18 @@ preview's clicks sound aligned to a human ear, and whether the synthesised
 practice-groove kit is pleasant to drum against.
 
 ## What's done
+
+- [x] 2026-07-26 — **Gameplay HUD shows elapsed time (m:ss).** Added because a
+      request for "a timestamp where it sounds wrong" was unanswerable: the app
+      read `audioEl.currentTime` constantly and never displayed it. Any future
+      "it sounds off around here" report is now localisable to four bars instead
+      of a whole song. Display only — nothing about judging changed.
+- [x] 2026-07-26 — **Difficulty tiers.** `src/shared/difficulty.ts`
+      (`reduceToDifficulty`, pure, 12 tests), reduction applied on load in
+      gameplay, four-way picker in the library header persisted to
+      `settings.preferredDifficulty`, `SongResult.difficulty` recorded and
+      scoring scoped per tier in both the library row and the results screen.
+      122 tests, type-clean, builds. **Not seen running** — see What's next #0.
 
 - [x] 2026-07-16 — Reviewed `BUILD-PROMPT.md` and the full Glaze source tree
       (~4,300 lines); mapped what ports vs. what needs replacing
@@ -342,7 +396,29 @@ practice-groove kit is pleasant to drum against.
 
 Prioritised. The top item is the real project now.
 
-0. **Retest, on the NEW build (installed 2026-07-22 21:51).**
+0. **Verify difficulty tiers in the running app** (built 2026-07-26, never seen).
+   - Library header should show a four-way Easy/Medium/Hard/Expert picker; the
+     choice persists to `settings.preferredDifficulty`.
+   - Pick Medium, play any song: the chart should be visibly sparser and the
+     end-of-song `totalNotes` should match the tier (on *expectations*: 1097 at
+     Medium vs 1793 at Expert).
+   - Results screen should badge each run with its tier, and Best should be
+     per-tier — an Easy run and an Expert run can both be "Best".
+   - The library row's "Best" reflects the SELECTED tier, so switching the
+     picker changes it. That is intended, not a bug.
+   - If tiers feel wrong musically, the knob is `LANE_KEEP` in
+     `src/shared/difficulty.ts` — one table, no other code to touch.
+   - The HUD should also show a **TIME** readout (m:ss) beside COMBO/ACCURACY/
+     SCORE. It exists so a player can localise a complaint; it is display only.
+   - **Waiting on the player's ear:** clips were cut from *expectations* at
+     1:24 (`clip_other_*.wav` vs `clip_drums_*.wav`, in the session scratchpad,
+     regenerable from the stems). The question is whether the 16th-note hi-hat
+     burst is audible in the DRUMS stem or only in `other`. Only-in-`other`
+     means demucs separated the cowbell and a filter is still possible (the two
+     obvious ones are already ruled out — see Failed approaches). In-both means
+     they are real 16th hats and there is nothing to filter; thinning is the
+     answer and it already works.
+1. **Retest the warp work, on the build installed 2026-07-22 21:51.**
    - *Holiday in Cambodia*: open Sync → Auto-align (re-transcribes once, ~1
      min, to build the labeled cache) → it will offer drift-corrected
      candidates → preview each, pick the one whose clicks land on the drums →
@@ -354,11 +430,11 @@ Prioritised. The top item is the real project now.
      workstream (eval harness) is the lever, not alignment.
    - Also worth one listen: a corroborated song (D Is for Dangerous) to
      confirm nothing regressed audibly.
-1. **Drive "Audio only…" by hand once, then play the result.** The flow is
+2. **Drive "Audio only…" by hand once, then play the result.** The flow is
    verified through IPC but the native file-picker step is not, and no generated
    chart has been played on a kit. Pick a song you have only audio for; expect
    ~1 minute. Then judge the hi-hats — see below.
-2. **Play the v2 charts and judge the hi-hats.** `~/Downloads/adtof-charts/`
+3. **Play the v2 charts and judge the hi-hats.** `~/Downloads/adtof-charts/`
    now holds `(drums, v2 gated)` files — mix-transcribed, stem-gated, crash
    threshold 0.55. These fix the two things heard on the first mix chart:
    phantom kicks in the intro (first note 11.4s → 43.1s on drop dead) and
@@ -366,7 +442,7 @@ Prioritised. The top item is the real project now.
    FLAC as audio, attach the drum stem in Sync, play. Remaining question is
    unchanged: are the hi-hats "sparse but fair" or "broken"? Do not judge on
    Hounds of Love — still 67% toms, a known-bad case.
-3. **Keep dropping ground-truth pairs into the harness.** The harness itself is
+4. **Keep dropping ground-truth pairs into the harness.** The harness itself is
    built and committed (`scripts/eval/accuracy_harness.py`); the ongoing task is
    feeding it. Drop each new `{audio, human .mid}` into a named subfolder and
    re-run — every pair sharpens the ~44% aggregate and its 9–78% spread. Once
@@ -376,20 +452,20 @@ Prioritised. The top item is the real project now.
    never by fitting the songs in hand. Free {audio + human drum MIDI} pairs are
    scarce and licensing-sensitive, so the practical source is still the user
    dropping files in; none of it is committed (copyright rule unchanged).
-4. **Collapse simultaneous same-lane notes in gameplay.** Mapping Red's
+5. **Collapse simultaneous same-lane notes in gameplay.** Mapping Red's
    tambourine to hi-hat creates 29 timestamps carrying two notes in one lane,
    and a lane can only be struck once at an instant — so one of each pair is a
    guaranteed miss. ~1% of that song, but it is a general case (any two chart
    notes that map to the same lane at the same time) and gameplay does not
    handle it. Cheap: dedupe by (lane, time) when building the judge list.
-5. **README screenshots.** Deferred deliberately — the library contained junk
+6. **README screenshots.** Deferred deliberately — the library contained junk
    chord-file songs that would have been baked into the images. It is clean now,
    so this is unblocked. Capture with `screencapture -x` (silent, full-res, no
    recording indicator) and crop the bottom status bar, which shows the user's
    account email.
-6. **Set up ESLint.** Deliberately absent rather than broken; there is no `lint`
+7. **Set up ESLint.** Deliberately absent rather than broken; there is no `lint`
    script on purpose.
-7. **Hardware validation pass** — the checklist under "Notes for next session".
+8. **Hardware validation pass** — the checklist under "Notes for next session".
 
 ## What's blocked
 
@@ -443,6 +519,35 @@ verified before publishing. Test fixtures under `tests/fixtures/` are gitignored
 and regenerable with `npm run test:fixtures`.
 
 ## Failed approaches
+
+**2026-07-26 — two ways to filter non-kit percussion out of the hi-hat lane.
+Both measured, both negative. Do not re-try either without a new idea.**
+
+Context: on *expectations*, the player reported hi-hat "speed-ups that sound
+like a cowbell" at 1:24, 1:37 and 2:49. The speed-up is REAL and charted — hat
+inter-onset drops from 220ms (8ths) to 110ms (16ths) at all three, exactly where
+reported. What could not be established is whether those notes are hi-hats or
+mis-labelled cowbell.
+
+- **Stem arbitration (other/drums energy ratio per note).** The idea: a note
+  whose energy lives in demucs' `other` stem rather than `drums` didn't come
+  from the kit. Measured per note, the ratio does not separate them — median
+  0.79 inside the reported windows vs 0.46 elsewhere, with p75 *higher*
+  elsewhere (2.48 vs 1.97). Any threshold that catches a quarter of the
+  suspect notes deletes ~30% of every hi-hat in the song.
+  **Trap that made this look promising:** ratio-of-medians across a window
+  reads 1.6–2.8× and looks decisive; median-of-per-note-ratios, which is what a
+  filter actually applies, reads ~1. Compute the statistic the filter will use.
+- **Spectral flatness >2kHz on the mix.** The idea: a cowbell is pitched
+  (flatness ~0.2 measured on the isolated `other` stem), a hi-hat is broadband.
+  On the MIX at the same onsets, both read ~0.62 — 0.624 in-window vs 0.620
+  elsewhere, 54% overlap against 50% for pure chance. The pitched element is
+  buried under the cymbal wash at the very instants that matter.
+
+**What does work today:** difficulty tiers. Min-gap thinning removes closely
+spaced notes by construction, so it deletes bursts without needing to know what
+they are — fastest gap in those windows goes 109ms → 230ms at Hard (44 of 80
+notes survive), 459ms at Medium. Not a diagnosis, but it is the mitigation.
 
 Seeded from the prior build so the dead ends are not re-walked. The first two
 were confirmed against the pinned dependencies during the port; the rest are

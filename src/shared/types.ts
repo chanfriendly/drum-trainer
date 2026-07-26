@@ -224,6 +224,15 @@ export interface SongResult {
   totalNotes: number;
   overall: JudgmentBreakdown;
   perDrum: Record<DrumType, JudgmentBreakdown>;
+  /**
+   * Which tier was played. A run on a thinned chart has fewer notes and an
+   * easier combo, so comparing it to a full-density run would flatter it —
+   * "best score" is tracked per difficulty, never pooled.
+   *
+   * Results written before tiers existed have no field; they are read as
+   * "Expert", which is true of every one of them (Expert was all there was).
+   */
+  difficulty: Difficulty;
 }
 
 export type ResultInput = Omit<SongResult, "id" | "playedAt">;
@@ -241,4 +250,6 @@ export interface AppSettings {
   hitWindows: HitWindows;
   latencyOffsetMs: number;
   selectedDeviceIndex: number | null;
+  /** Last difficulty played, so song select opens on it rather than resetting. */
+  preferredDifficulty: Difficulty;
 }

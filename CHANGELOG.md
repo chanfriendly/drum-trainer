@@ -5,6 +5,67 @@ Most recent first.
 
 ---
 
+### 2026-07-26: difficulty tiers — why reduction, and why it lives where it does
+
+**The complaint was "physically impossible to play"; the measurement said
+otherwise, and that changed the fix.** On the reported chart: zero simultaneous
+same-lane notes, never more than three limbs at once, hi-hat median gap 220ms
+(4.5 Hz — ordinary 8th notes), exactly one gap under 77ms in 217 seconds.
+Nothing there is superhuman. What was true is 8.28 notes/sec with **no lighter
+option in existence** — `difficultyFor` computed a label and nothing ever thinned
+a note. The problem was a missing feature, not a bad transcription, and chasing
+the transcription (the obvious read) would have burned the session.
+
+**Tiers are relative to the song, not absolute densities.** The first draft
+reduced toward a fixed notes/sec target and behaved badly at both ends: on a
+busy song it thinned the hi-hat to one note every three seconds (on target,
+musically nonsense), and on a sparse song every tier collapsed to the same
+chart. Per-lane keep-fractions instead. This matches how rhythm games actually
+work — Medium on a fast song is busier than Expert on a slow one — and it means
+a tier name is a promise about *relative effort*, not about note count.
+
+**Lane priority is a musical claim, not a tuning constant.** Hi-hat thins
+hardest (most repetitive), snare backbeat is last to go (it is what you hear the
+song through), crashes are never thinned (rare, and they mark sections — losing
+one costs orientation rather than effort). `LANE_KEEP` is the single table to
+edit if it feels wrong.
+
+**Reduce on LOAD, not at import.** Storing four charts per song would have meant
+a migration for the existing library, four copies of every note list on disk,
+and a re-import every time the algorithm improved. Reducing in the renderer at
+load time gets tiers on already-imported songs for free and keeps `song.json` a
+single source of truth. Cost is a per-lane bisection per song load, which is
+microseconds against a chart of ~2k notes.
+
+**A reduced chart is a strict SUBSET, never a requantisation.** Every surviving
+note keeps its original time. Alignment, the Sync scope, and judging all assume
+chart times are the file's times; a tier that nudged notes onto a grid would
+silently invalidate all three.
+
+**Two bugs the unit tests passed and the real chart caught.** Both are why the
+"verify, don't guess" rule earns its place:
+- **Min-gap thinning is a step function.** On evenly-spaced quarter-note kicks
+  there is no gap that keeps 90% — the count jumps from all to half. Taking the
+  first step at-or-below target therefore cut the kick in half at Hard and made
+  Hard and Medium identical (kick 480 → 250 for both). Now it picks whichever
+  neighbouring step is closer to target (480 → 444 at Hard). Synthetic grooves
+  in the tests never exposed this because their gaps were varied enough to have
+  a usable step nearby.
+- **`availableDifficulties` labelled an unthinnable chart "Easy."** It walked
+  easiest-first and kept the first member of each identical group, so a chart
+  too sparse to reduce came back as the gentle tier when it was the full-density
+  one. Walking hardest-first fixes it. The function was then deleted anyway —
+  the library row has only `SongMeta`, not the chart, so it had no caller.
+
+**Scores are per tier and never pooled.** A thinned chart has fewer notes and an
+easier combo, so a single "best" would be won by Expert on note count alone and
+no easier run could ever be marked. `SongResult.difficulty` records the tier;
+the library row shows the best for the *selected* tier; the results screen badges
+every run and marks a Best per tier. Results written before this read as Expert,
+which is what all of them were.
+
+---
+
 ### 2026-07-21: piecewise drift alignment (warp) — recordings that don't hold one tempo
 
 **The diagnosis (Holiday in Cambodia, the reported misalignment).** Two

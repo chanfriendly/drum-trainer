@@ -49,7 +49,7 @@ Every session, in this order:
 
 1. **Read `PROGRESS.md` first.** It is the current-state document. Everything
    else in this file is stable background; PROGRESS.md is what changed.
-2. **Run `npm run type-check` and `npm run test`.** 93 tests cover the pure
+2. **Run `npm run type-check` and `npm run test`.** 122 tests cover the pure
    logic — alignment, judging, calibration, chart shape — which is genuinely
    most of the maths. What they cannot cover is feel (see Principles: the oracle
    is hardware). Both must be clean before you start and before you stop.
@@ -132,6 +132,9 @@ src/
       results-service.ts    # per-song history JSON, newest first
     protocol/
       song-audio.ts         # song-audio:// — streams audio from userData, Range-capable
+  shared/                   # imported by BOTH main and renderer — keep it pure
+    types.ts                # IPC payloads + on-disk shapes; the cross-process contract
+    difficulty.ts           # reduceToDifficulty — chart thinning into playable tiers
   preload/
     index.ts                # contextBridge: the ONLY main↔renderer surface
   renderer/
@@ -180,7 +183,7 @@ Audio is **not** on this list deliberately — it is served over
 newest first), and optionally `analysis.<ext>` — an isolated drum stem that
 only Sync's estimator reads (playback always uses the main audio). Renderer, in `localStorage` under `drumTrainer.settings`:
 `{midiMapping, hitWindows: {perfectMs, goodMs, edgeMs}, latencyOffsetMs,
-selectedDeviceIndex}`.
+selectedDeviceIndex, preferredDifficulty}`.
 
 ## Conventions
 
@@ -228,6 +231,16 @@ binary at runtime relative to its own package directory; bundling it breaks
 that lookup. Re-check this after any dependency bump — the failure only shows
 up in the packaged app, not in dev. MIDI *parsing* is separate and uses pure-JS
 `@tonejs/midi`; no native code there.
+
+**Difficulty tiers are applied on LOAD, never stored.** `song.json` holds one
+chart — the full one. `reduceToDifficulty` thins it in the renderer at play
+time, so already-imported songs gained tiers with no migration and the
+algorithm can change without re-importing anything. A reduced chart is a strict
+SUBSET: every surviving note keeps its original time, because alignment, the
+Sync scope, and judging all assume chart times are the file's times. Tiers are
+RELATIVE to the song, not absolute densities — Medium on a fast song is busier
+than Expert on a slow one, exactly as in a rhythm game. The one knob is
+`LANE_KEEP`. Scores are recorded per tier and never pooled.
 
 **Gameplay is a raw `<canvas>` on `requestAnimationFrame`.** Do not rebuild the
 lanes out of layout components. Every other screen uses the component set in
