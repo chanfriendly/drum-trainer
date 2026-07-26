@@ -16,6 +16,8 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 
+import { DIFFICULTY_ORDER } from "../shared/difficulty.js";
+import type { Difficulty } from "../shared/types.js";
 import { RootView } from "./views/root-view.js";
 import { LibraryView } from "./views/library-view.js";
 import { SyncView } from "./views/sync-view.js";
@@ -39,6 +41,14 @@ const gameplayRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/gameplay/$songId",
   component: GameplayView,
+  // Difficulty rides the route rather than settings so that a run is pinned to
+  // the tier it was launched at: changing the preference mid-song can't then
+  // rescore the half already played (same reason gameplay snapshots settings).
+  validateSearch: (search: Record<string, unknown>): { difficulty: Difficulty } => ({
+    difficulty: DIFFICULTY_ORDER.includes(search.difficulty as Difficulty)
+      ? (search.difficulty as Difficulty)
+      : "Expert",
+  }),
 });
 
 const resultsRoute = createRoute({

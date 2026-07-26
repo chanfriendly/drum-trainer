@@ -21,6 +21,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   },
   latencyOffsetMs: 0,
   selectedDeviceIndex: null,
+  preferredDifficulty: "Expert",
 };
 
 export function loadSettings(): AppSettings {

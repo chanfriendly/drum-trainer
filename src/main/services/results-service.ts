@@ -20,7 +20,9 @@ export async function listResults(songId: string): Promise<SongResult[]> {
   try {
     const raw = await fs.readFile(resultsPath(songId), "utf-8");
     const parsed = JSON.parse(raw) as SongResult[];
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    // Results predating difficulty tiers were all played on the full chart.
+    return parsed.map((r) => (r.difficulty ? r : { ...r, difficulty: "Expert" }));
   } catch {
     return []; // No history yet, or unreadable — an empty list either way.
   }

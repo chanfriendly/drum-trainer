@@ -31,7 +31,9 @@ import {
   Spinner,
   useToast,
 } from "../components/ui.js";
+import { DIFFICULTY_ORDER } from "../../shared/difficulty.js";
 import { formatDuration } from "../lib/drums.js";
+import { loadSettings, updateSettings } from "../lib/settings.js";
 import { useAddSongs } from "../lib/use-add-songs.js";
 
 const DIFFICULTY_COLOR: Record<Difficulty, string> = {
@@ -48,19 +50,27 @@ function useSongs() {
   });
 }
 
-/** Best score per song, for the list. One results:list call per song. */
-function useBestResults(songIds: string[]) {
+/**
+ * Best score per song AT ONE DIFFICULTY. One results:list call per song.
+ *
+ * Scoped rather than pooled: a thinned chart has fewer notes and an easier
+ * combo, so a pooled "best" would quietly compare runs that were never
+ * comparable. The row shows the best for the tier you are about to play.
+ */
+function useBestResults(songIds: string[], difficulty: Difficulty) {
   return useQuery({
-    queryKey: ["best-results", songIds],
+    queryKey: ["best-results", songIds, difficulty],
     enabled: songIds.length > 0,
     queryFn: async () => {
       const entries = await Promise.all(
         songIds.map(async (id): Promise<[string, SongResult | null]> => {
           const list = await window.drumTrainer.results.list(id);
-          const best = list.reduce<SongResult | null>(
-            (acc, r) => (acc === null || r.score > acc.score ? r : acc),
-            null,
-          );
+          const best = list
+            .filter((r) => r.difficulty === difficulty)
+            .reduce<SongResult | null>(
+              (acc, r) => (acc === null || r.score > acc.score ? r : acc),
+              null,
+            );
           return [id, best];
         }),
       );
@@ -69,15 +79,58 @@ function useBestResults(songIds: string[]) {
   });
 }
 
+/** Segmented difficulty picker. The choice is global, like a rhythm game's. */
+function DifficultyPicker({
+  value,
+  onChange,
+}: {
+  value: Difficulty;
+  onChange: (d: Difficulty) => void;
+}) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label="Difficulty"
+      className="titlebar-no-drag flex items-center gap-0.5 rounded-lg border border-border-subtle bg-surface-raised p-0.5"
+    >
+      {DIFFICULTY_ORDER.map((d) => (
+        <button
+          key={d}
+          role="radio"
+          aria-checked={d === value}
+          onClick={() => onChange(d)}
+          title={
+            d === "Expert"
+              ? "The chart exactly as written."
+              : `Thinned chart — fewer hi-hats and kicks. Scores are tracked separately from other difficulties.`
+          }
+          className={
+            "rounded-md px-2.5 py-1 text-xs font-medium transition " +
+            (d === value
+              ? "bg-surface text-text-primary shadow-sm"
+              : "text-text-muted hover:text-text-primary")
+          }
+        >
+          {d}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function LibraryView() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const toast = useToast();
   const [pendingDelete, setPendingDelete] = useState<SongMeta | null>(null);
 
+  const [difficulty, setDifficulty] = useState<Difficulty>(
+    () => loadSettings().preferredDifficulty,
+  );
+
   const songsQuery = useSongs();
   const songs = songsQuery.data ?? [];
-  const bestResults = useBestResults(songs.map((s) => s.id));
+  const bestResults = useBestResults(songs.map((s) => s.id), difficulty);
 
   const refresh = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ["songs"] });
@@ -129,6 +182,13 @@ export function LibraryView() {
       <header className="titlebar-drag flex h-13 shrink-0 items-center justify-between border-b border-border-subtle pl-20 pr-3">
         <span className="text-sm font-semibold">Drum Trainer</span>
         <div className="flex items-center gap-2">
+          <DifficultyPicker
+            value={difficulty}
+            onChange={(d) => {
+              setDifficulty(d);
+              updateSettings({ preferredDifficulty: d });
+            }}
+          />
           <Button
             variant="ghost"
             onClick={() => void navigate({ to: "/settings" })}
@@ -196,7 +256,11 @@ export function LibraryView() {
                 song={song}
                 best={bestResults.data?.[song.id] ?? null}
                 onPlay={() =>
-                  void navigate({ to: "/gameplay/$songId", params: { songId: song.id } })
+                  void navigate({
+                    to: "/gameplay/$songId",
+                    params: { songId: song.id },
+                    search: { difficulty },
+                  })
                 }
                 onResults={() =>
                   void navigate({ to: "/results/$songId", params: { songId: song.id } })

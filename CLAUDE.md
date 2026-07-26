@@ -135,6 +135,10 @@ src/
       results-service.ts    # per-song history JSON, newest first
     protocol/
       song-audio.ts         # song-audio:// — streams audio (Range); takes a POST of a finished stem mix
+  shared/                   # imported by BOTH main and renderer — keep it pure
+    types.ts                # IPC payloads + on-disk shapes; the cross-process contract
+    difficulty.ts           # reduceToDifficulty — chart thinning into playable tiers
+    upgrade-alignment.ts    # reads drift saved by the July build; without it those songs throw
   preload/
     index.ts                # contextBridge: the ONLY main↔renderer surface
   renderer/
@@ -195,7 +199,7 @@ newest first), `sync-hints.json` (the MIDI's non-drum notes and a game chart's
 declared delays, read only by sync), and optionally `analysis.<ext>` — an isolated drum stem that
 only Sync's estimator reads (playback always uses the main audio). Renderer, in `localStorage` under `drumTrainer.settings`:
 `{midiMapping, hitWindows: {perfectMs, goodMs, edgeMs}, latencyOffsetMs,
-selectedDeviceIndex}`.
+selectedDeviceIndex, preferredDifficulty}`.
 
 ## Conventions
 
@@ -243,6 +247,16 @@ binary at runtime relative to its own package directory; bundling it breaks
 that lookup. Re-check this after any dependency bump — the failure only shows
 up in the packaged app, not in dev. MIDI *parsing* is separate and uses pure-JS
 `@tonejs/midi`; no native code there.
+
+**Difficulty tiers are applied on LOAD, never stored.** `song.json` holds one
+chart — the full one. `reduceToDifficulty` thins it in the renderer at play
+time, so already-imported songs gained tiers with no migration and the
+algorithm can change without re-importing anything. A reduced chart is a strict
+SUBSET: every surviving note keeps its original time, because alignment and
+judging both assume chart times are the file's times. Tiers are
+RELATIVE to the song, not absolute densities — Medium on a fast song is busier
+than Expert on a slow one, exactly as in a rhythm game. The one knob is
+`LANE_KEEP`. Scores are recorded per tier and never pooled.
 
 **Gameplay is a raw `<canvas>` on `requestAnimationFrame`.** Do not rebuild the
 lanes out of layout components. Every other screen uses the component set in

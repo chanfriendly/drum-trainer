@@ -10,8 +10,9 @@ import { useNavigate, useParams } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeftIcon, PlayIcon } from "lucide-react";
 
-import type { DrumType, JudgmentBreakdown, SongResult } from "../../shared/types.js";
+import type { Difficulty, DrumType, JudgmentBreakdown, SongResult } from "../../shared/types.js";
 import { Button, EmptyState, Spinner } from "../components/ui.js";
+import { loadSettings } from "../lib/settings.js";
 import { DRUM_COLORS, DRUM_LABELS, DRUM_TYPES } from "../lib/drums.js";
 
 const JUDGMENT_COLORS = {
@@ -48,10 +49,15 @@ export function ResultsView() {
   });
 
   const results = resultsQuery.data ?? [];
-  const best = results.reduce<SongResult | null>(
-    (acc, r) => (acc === null || r.score > acc.score ? r : acc),
-    null,
-  );
+  // Best is per DIFFICULTY. A thinned chart has fewer notes and an easier
+  // combo, so one pooled best would be won by Expert forever and no easier run
+  // could ever be marked — the badge would stop meaning "your best" and start
+  // meaning "your hardest".
+  const bestByDifficulty = new Map<Difficulty, SongResult>();
+  for (const r of results) {
+    const current = bestByDifficulty.get(r.difficulty);
+    if (!current || r.score > current.score) bestByDifficulty.set(r.difficulty, r);
+  }
 
   return (
     <div className="flex h-full flex-col">
@@ -66,7 +72,13 @@ export function ResultsView() {
         <div className="ml-auto">
           <Button
             variant="accent"
-            onClick={() => void navigate({ to: "/gameplay/$songId", params: { songId } })}
+            onClick={() =>
+              void navigate({
+                to: "/gameplay/$songId",
+                params: { songId },
+                search: { difficulty: loadSettings().preferredDifficulty },
+              })
+            }
           >
             <PlayIcon className="size-4" />
             Play again
@@ -84,7 +96,13 @@ export function ResultsView() {
             action={
               <Button
                 variant="accent"
-                onClick={() => void navigate({ to: "/gameplay/$songId", params: { songId } })}
+                onClick={() =>
+              void navigate({
+                to: "/gameplay/$songId",
+                params: { songId },
+                search: { difficulty: loadSettings().preferredDifficulty },
+              })
+            }
               >
                 <PlayIcon className="size-4" />
                 Play
@@ -97,7 +115,10 @@ export function ResultsView() {
               <ResultCard
                 key={result.id}
                 result={result}
-                isBest={best !== null && result.id === best.id && results.length > 1}
+                isBest={
+                  bestByDifficulty.get(result.difficulty)?.id === result.id &&
+                  results.filter((r) => r.difficulty === result.difficulty).length > 1
+                }
               />
             ))}
           </div>
@@ -113,6 +134,9 @@ function ResultCard({ result, isBest }: { result: SongResult; isBest: boolean })
       <div className="flex flex-wrap items-baseline justify-between gap-3">
         <div className="flex items-center gap-3">
           <span className="text-2xl font-bold tabular-nums">{result.score.toLocaleString()}</span>
+          <span className="rounded-full border border-border-subtle px-2 py-0.5 text-xs font-medium text-text-muted">
+            {result.difficulty}
+          </span>
           {isBest && (
             <span className="rounded-full border border-drum-hihat/40 bg-drum-hihat/15 px-2 py-0.5 text-xs font-medium text-drum-hihat">
               Best
