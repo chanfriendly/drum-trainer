@@ -22,8 +22,12 @@ in order of preference:
 
 Emits a JSON summary on stdout so the caller can report precisely what it did.
 
+A song that arrives as separate instruments is added back together first
+(--add, once per extra file), because the model wants the full mix (point 1).
+
 Usage:
   python3 chart_from_audio.py SONG.flac OUTDIR [--stem DRUMS.wav] [--no-separate]
+  python3 chart_from_audio.py BASS.ogg OUTDIR --add GUITAR.ogg --add DRUMS.ogg
 """
 
 import argparse
@@ -80,27 +84,51 @@ def separate(audio, workdir):
     return None
 
 
+def mix_together(files, workdir):
+    """Sum separate instrument files into one. Returns the mix's path."""
+    log("mix", f"mixing {len(files)} instruments")
+    out = os.path.join(workdir, "mix.wav")
+    inputs = [arg for f in files for arg in ("-i", f)]
+    # normalize=0 keeps each instrument at its own level; the default would turn
+    # everything down by the number of files. Plain 16-bit WAV: every loader in
+    # the toolchain reads it, and games sum the same files into 16 bits too.
+    proc = subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex",
+         f"amix=inputs={len(files)}:normalize=0:duration=longest",
+         "-c:a", "pcm_s16le", out],
+        capture_output=True, text=True,
+    )
+    if proc.returncode != 0:
+        last = (proc.stderr.strip().splitlines() or ["unknown error"])[-1]
+        sys.exit(f"Could not mix the instrument files together. ({last})")
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("audio", help="the song's full-mix audio")
     ap.add_argument("outdir", help="where to write the .mid")
     ap.add_argument("--stem", help="an isolated drum stem you already have")
+    ap.add_argument("--add", action="append", default=[], metavar="FILE",
+                    help="another instrument of the same song, to mix in first")
     ap.add_argument("--no-separate", action="store_true", help="skip demucs entirely")
     args = ap.parse_args()
 
-    if not os.path.isfile(args.audio):
-        sys.exit(f"no such audio file: {args.audio}")
+    for path in [args.audio, *args.add]:
+        if not os.path.isfile(path):
+            sys.exit(f"no such audio file: {path}")
     os.makedirs(args.outdir, exist_ok=True)
 
     workdir = tempfile.mkdtemp(prefix="chart-")
     warnings = []
     try:
+        audio = mix_together([args.audio, *args.add], workdir) if args.add else args.audio
         stem = args.stem
         if stem and not os.path.isfile(stem):
             sys.exit(f"no such stem file: {stem}")
         if not stem and not args.no_separate:
             if have_demucs():
-                stem = separate(args.audio, workdir)
+                stem = separate(audio, workdir)
             else:
                 log("separate", "demucs not installed; skipping separation")
         if not stem:
@@ -113,7 +141,7 @@ def main():
         cmd = [
             sys.executable,
             os.path.join(HERE, "adtof_transcribe.py"),
-            args.audio,
+            audio,
             args.outdir,
             "--threshold",
             f"crash={CRASH_THRESHOLD}",
@@ -129,12 +157,12 @@ def main():
             # tail only for genuinely unexpected failures.
             if "LoadAudioFileError" in proc.stderr or "load_audio_file" in proc.stderr:
                 sys.exit(
-                    f"Could not read {os.path.basename(args.audio)} as audio. "
+                    f"Could not read {os.path.basename(audio)} as audio. "
                     "It may be corrupt, empty, or an unsupported format."
                 )
             sys.exit(f"transcription failed:\n{proc.stderr[-1500:]}")
 
-        base = os.path.basename(args.audio)
+        base = os.path.basename(audio)
         midi = os.path.join(args.outdir, base + ".mid")
         if not os.path.isfile(midi):
             # The model ran and found nothing — an empty result, not a failure of
