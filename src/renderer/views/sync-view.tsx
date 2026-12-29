@@ -26,7 +26,7 @@ import {
   type AlignmentCandidate,
 } from "../lib/alignment.js";
 import { AlignmentPreview, loadAnalysisPcm } from "../lib/audio.js";
-import { ensureMixed, findAlignment } from "../lib/prepare-song.js";
+import { alignSong } from "../lib/prepare-song.js";
 
 /** Beat-carrying notes — what the preview clicks on. Hats would be a blur. */
 const BEAT_NOTES = new Set([35, 36, 38, 40]);
@@ -96,6 +96,7 @@ function SyncEditor({
   // Other placements to try by ear, offered only when the app isn't sure.
   const [others, setOthers] = useState<AlignmentCandidate[]>([]);
   const [analyzing, setAnalyzing] = useState(false);
+  const [stage, setStage] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
   const [saving, setSaving] = useState(false);
   const [nudged, setNudged] = useState(false);
@@ -132,10 +133,9 @@ function SyncEditor({
     setAnalyzing(true);
     setOthers([]);
     try {
-      const ready = await ensureMixed(song);
-      // The preview plays `song.audioFile`, which mixing has just replaced.
+      const { song: ready, alignment: found } = await alignSong(song, setStage);
+      // It may have been mixed or given a drum stem, and this screen shows both.
       if (ready !== song) await queryClient.invalidateQueries({ queryKey: ["song", song.id] });
-      const found = await findAlignment(ready);
       if (!found) {
         toast.error("There's too little drumming in this chart to line it up automatically.");
         return;
@@ -150,6 +150,7 @@ function SyncEditor({
       toast.error(error instanceof Error ? error.message : String(error));
     } finally {
       setAnalyzing(false);
+      setStage(null);
     }
   }, [queryClient, song, toast]);
 
@@ -265,6 +266,8 @@ function SyncEditor({
               {analyzing ? "Listening…" : "Line it up"}
             </Button>
           </div>
+
+          {stage && <p className="mt-3 text-xs text-text-muted">{stage}</p>}
 
           {check && !analyzing && (
             <p role="status" className="mt-4 rounded-lg bg-surface p-3 text-xs">

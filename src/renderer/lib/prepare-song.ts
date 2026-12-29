@@ -4,36 +4,68 @@
  * Main copies files and parses charts, but only the renderer can decode audio, so
  * mixing separate instrument tracks and syncing happen here, straight after an
  * import. If the app is closed halfway, the song is simply still "Not synced" and
- * the Sync screen runs this same function.
+ * the Sync screen picks up from there.
  */
 
 import type { SongAlignment, SongMeta } from "../../shared/types.js";
 import type { SyncJob } from "./autosync.js";
 import { loadMono, mixStems, uploadMix } from "./audio.js";
 
-export async function prepareSong(
+type OnStage = (stage: string) => void;
+
+/** Mix, line up and save. What every import runs. */
+export async function prepareSong(song: SongMeta, onStage: OnStage): Promise<SongMeta> {
+  const { song: ready, alignment } = await alignSong(song, onStage);
+  return alignment ? window.drumTrainer.songs.setAlignment(ready.id, alignment) : ready;
+}
+
+/**
+ * Work out where a song's chart belongs, without saving it. The alignment is null
+ * when there's too little to go on. The song comes back too, because getting here
+ * can mix its instruments or attach a drum stem.
+ */
+export async function alignSong(
   song: SongMeta,
-  onStage: (stage: string) => void = () => {},
-): Promise<SongMeta> {
-  song = await ensureMixed(song, onStage);
+  onStage: OnStage,
+): Promise<{ song: SongMeta; alignment: SongAlignment | null }> {
+  const { songs } = window.drumTrainer;
+  if (song.pendingStems) {
+    onStage("mixing instruments…");
+    await uploadMix(song, await mixStems(song));
+    song = await songs.adoptMix(song.id);
+  }
   onStage("lining up the chart…");
   const alignment = await findAlignment(song);
-  return alignment ? window.drumTrainer.songs.setAlignment(song.id, alignment) : song;
+
+  // Not sure? Take the band away and listen again. It costs a minute, so only when
+  // needed. Measured: settles half of the unsure songs (scripts/eval/README.md).
+  // Generated charts are left out: they come with a stem, or there's no separator.
+  const unsure = alignment !== null && !alignment.check?.trusted;
+  if (unsure && !song.analysisAudioFile && song.chartSource !== "transcribed") {
+    const withDrums = await isolateDrums(song, onStage);
+    if (withDrums) {
+      onStage("lining up the chart again…");
+      return { song: withDrums, alignment: (await findAlignment(withDrums)) ?? alignment };
+    }
+  }
+  return { song, alignment };
 }
 
-/** Turn a song that arrived as separate instruments into one playable file. */
-export async function ensureMixed(
-  song: SongMeta,
-  onStage: (stage: string) => void = () => {},
-): Promise<SongMeta> {
-  if (!song.pendingStems) return song;
-  onStage("mixing instruments…");
-  await uploadMix(song, await mixStems(song));
-  return window.drumTrainer.songs.adoptMix(song.id);
+/** Null when the separator isn't installed or fails. It is a bonus, never required. */
+async function isolateDrums(song: SongMeta, onStage: OnStage): Promise<SongMeta | null> {
+  const { songs } = window.drumTrainer;
+  if (!(await songs.canTranscribe())) return null;
+  const stop = songs.onTranscribeProgress(onStage);
+  try {
+    return await songs.separateDrums(song.id);
+  } catch {
+    return null;
+  } finally {
+    stop();
+  }
 }
 
-/** Work out where a song's chart belongs. Null when there's too little to go on. */
-export async function findAlignment(song: SongMeta): Promise<SongAlignment | null> {
+async function findAlignment(song: SongMeta): Promise<SongAlignment | null> {
   const { songs } = window.drumTrainer;
   const [{ chart }, hints] = await Promise.all([songs.get(song.id), songs.getSyncHints(song.id)]);
   const mix = await loadMono(song, song.audioFile);

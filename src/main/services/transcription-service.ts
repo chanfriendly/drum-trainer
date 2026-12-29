@@ -77,26 +77,58 @@ export async function transcribeFromAudio(
   drumStemPath: string | null,
   onProgress: (stage: string) => void,
 ): Promise<TranscriptionResult> {
-  const toolchain = findToolchain();
-  if (!toolchain) throw new Error(SETUP_HELP);
-
   const missing = audioPaths.find((p) => !fs.existsSync(p));
   if (audioPaths.length === 0 || missing) {
     throw new Error(`Could not read the audio file "${path.basename(missing ?? "")}".`);
   }
 
-  // Output lands beside the app's data, not next to the user's music, so a
-  // failed run never litters their Downloads folder.
+  const options = audioPaths.slice(1).flatMap((extra) => ["--add", extra]);
+  if (drumStemPath) options.push("--stem", drumStemPath);
+  return runScript<TranscriptionResult>(audioPaths[0], await makeOutDir(), options, onProgress);
+}
+
+/**
+ * Isolate a song's drums, for sync to listen to. Produces audio, never notes.
+ *
+ * @param use Receives the stem's path. The file is deleted once it returns.
+ */
+export async function separateDrums<T>(
+  audioPath: string,
+  onProgress: (stage: string) => void,
+  use: (stemPath: string) => Promise<T>,
+): Promise<T> {
+  const outDir = await makeOutDir();
+  try {
+    const run = runScript<{ stemPath: string }>(audioPath, outDir, ["--stem-only"], onProgress);
+    return await use((await run).stemPath);
+  } finally {
+    await fs.promises.rm(outDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/**
+ * Output lands beside the app's data, not next to the user's music, so a failed
+ * run never litters their Downloads folder.
+ */
+async function makeOutDir(): Promise<string> {
   const outDir = path.join(app.getPath("userData"), "transcriptions", String(Date.now()));
   await fs.promises.mkdir(outDir, { recursive: true });
+  return outDir;
+}
 
-  logger.info("transcribe", "Starting", { audio: audioPaths.map((p) => path.basename(p)), outDir });
+/** Run chart_from_audio.py and return the JSON it prints. */
+async function runScript<T>(
+  audioPath: string,
+  outDir: string,
+  options: string[],
+  onProgress: (stage: string) => void,
+): Promise<T> {
+  const toolchain = findToolchain();
+  if (!toolchain) throw new Error(SETUP_HELP);
+  logger.info("transcribe", "Starting", { audio: path.basename(audioPath), outDir, options });
 
-  return new Promise<TranscriptionResult>((resolve, reject) => {
-    const args = [toolchain.script, audioPaths[0], outDir];
-    for (const extra of audioPaths.slice(1)) args.push("--add", extra);
-    if (drumStemPath) args.push("--stem", drumStemPath);
-    const child = spawn(toolchain.python, args);
+  return new Promise<T>((resolve, reject) => {
+    const child = spawn(toolchain.python, [toolchain.script, audioPath, outDir, ...options]);
 
     let stdout = "";
     let stderr = "";
@@ -125,11 +157,8 @@ export async function transcribeFromAudio(
         return;
       }
       try {
-        const result = JSON.parse(stdout.trim()) as TranscriptionResult;
-        logger.info("transcribe", "Done", {
-          noteCount: result.noteCount,
-          gated: result.gated,
-        });
+        const result = JSON.parse(stdout.trim()) as T;
+        logger.info("transcribe", "Done", result);
         resolve(result);
       } catch {
         logger.error("transcribe", "Unparseable output", { stdout: stdout.slice(0, 400) });

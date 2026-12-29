@@ -176,6 +176,7 @@ first paint flashes light.
 | `songs:setAnalysisAudio` | invoke | `({id, path \| null})` → `SongMeta` |
 | `songs:canTranscribe` | invoke | → `boolean` (is the Python toolchain present) |
 | `songs:transcribeFromAudio` | invoke | `({audioPaths, drumStemPath})` → `TranscriptionResult` |
+| `songs:separateDrums` | invoke | `(id)` → `SongMeta` (its drums attached for sync) |
 | `songs:transcribeProgress` | broadcast | → stage string (to the requesting window) |
 | `dialog:pickAudio` | invoke | → `string \| null` |
 | `dialog:pickSong` | invoke | → `string[]` (files and folders) |

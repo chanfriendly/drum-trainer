@@ -339,6 +339,13 @@ export async function setAlignment(id: string, alignment: SongAlignment): Promis
   return meta;
 }
 
+/** Where the audio the player hears lives on disk. */
+export async function getAudioPath(id: string): Promise<string> {
+  const song = await readSong(id);
+  if (!song) throw new Error(`Song not found: ${id}`);
+  return path.join(getSongDir(id), song.audioFile);
+}
+
 /**
  * Attach (path) or remove (null) a separate analysis stem for Sync.
  *

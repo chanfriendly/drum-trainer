@@ -143,6 +143,17 @@ export function registerHandlers(): void {
     });
   });
 
+  ipcMain.handle("songs:separateDrums", async (event, arg: unknown) => {
+    const id = asString(arg, "id");
+    return transcription.separateDrums(
+      await library.getAudioPath(id),
+      (stage) => {
+        if (!event.sender.isDestroyed()) event.sender.send("songs:transcribeProgress", stage);
+      },
+      (stemPath) => library.setAnalysisAudio(id, stemPath),
+    );
+  });
+
   ipcMain.handle("songs:list", () => library.listSongs());
 
   ipcMain.handle("songs:get", (_event, arg: unknown) => library.getSong(asString(arg, "id")));

@@ -78,6 +78,9 @@ const api = {
     /** Stage messages while a transcription runs ("isolating drums…"). */
     onTranscribeProgress: (callback: (stage: string) => void): (() => void) =>
       subscribe<string>("songs:transcribeProgress", callback),
+    /** Isolate the song's drums and attach them for sync to listen to. ~1 minute. */
+    separateDrums: (id: string): Promise<SongMeta> =>
+      ipcRenderer.invoke("songs:separateDrums", id),
     /** Attach a drum stem for Sync's estimator (path), or remove it (null). */
     setAnalysisAudio: (id: string, path: string | null): Promise<SongMeta> =>
       ipcRenderer.invoke("songs:setAnalysisAudio", { id, path }),

@@ -28,6 +28,7 @@ A song that arrives as separate instruments is added back together first
 Usage:
   python3 chart_from_audio.py SONG.flac OUTDIR [--stem DRUMS.wav] [--no-separate]
   python3 chart_from_audio.py BASS.ogg OUTDIR --add GUITAR.ogg --add DRUMS.ogg
+  python3 chart_from_audio.py SONG.flac OUTDIR --stem-only    # no chart, just the drums
 """
 
 import argparse
@@ -112,6 +113,8 @@ def main():
     ap.add_argument("--add", action="append", default=[], metavar="FILE",
                     help="another instrument of the same song, to mix in first")
     ap.add_argument("--no-separate", action="store_true", help="skip demucs entirely")
+    ap.add_argument("--stem-only", action="store_true",
+                    help="only isolate the drums; the app syncs hard songs against them")
     args = ap.parse_args()
 
     for path in [args.audio, *args.add]:
@@ -123,6 +126,15 @@ def main():
     warnings = []
     try:
         audio = mix_together([args.audio, *args.add], workdir) if args.add else args.audio
+        if args.stem_only:
+            stem = separate(audio, workdir) if have_demucs() else None
+            if not stem:
+                sys.exit("Could not isolate the drums.")
+            stem_out = os.path.join(args.outdir, "drums" + os.path.splitext(stem)[1])
+            shutil.move(stem, stem_out)
+            print(json.dumps({"stemPath": stem_out}))
+            return
+
         stem = args.stem
         if stem and not os.path.isfile(stem):
             sys.exit(f"no such stem file: {stem}")
