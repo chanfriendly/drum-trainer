@@ -15,7 +15,7 @@ done: the user played a song through with their e-kit and it worked.
 - All five spec'd screens exist, plus **Sync**, which the spec did not anticipate
   but the problem demanded. No placeholders.
 - Type-clean, all tests pass. The July build was packaged as a `.dmg` with an icon.
-  **The December work has not been built or launched on macOS yet.**
+  **The December work runs on macOS in dev; it has not been packaged yet.**
 - Measured end-to-end MIDI jitter: **±4ms**, comfortably inside the ±25ms Perfect
   window. The plumbing is precise enough to judge drumming.
 
@@ -46,8 +46,13 @@ alone, the Sync screen, gameplay drawing, and a song saved by the old version.
 **Measured** on 31 real recordings (drums-only MIDI): 30 landed, 29 without a badge, 1 of
 those a bar off. With a separated stem: 31, 28 and 0. Weak spot: a wrong song's MIDI passed 6 of 31 times.
 
-**Not verified:** anything on macOS; a real kit; a record with a MIDI someone downloaded;
-the drum model and the separator inside the app (only their wrapper, with stand-ins).
+**Verified on the Mac, 2026-12-29** (`npm run dev`, real library): opens with all 25
+songs; all four difficulty tiers select, with visibly fewer notes on Easy than Expert;
+a song with July drift data plays and another opens in Sync; quitting mid-song saves
+nothing. 151 tests, and `test:transcribe` 18/18 with the real model.
+
+**Not verified:** the packaged app; a real kit; adding a song on macOS; a record with a
+MIDI someone downloaded; the drum model and the separator started from inside the app.
 The separator itself ran on all 55 test songs.
 
 ### Read this before touching timing or imports
@@ -69,6 +74,17 @@ Three findings cost real debugging time and are easy to re-derive the hard way:
 **Still not verified, and not verifiable without the kit:** whether the Sync
 preview's clicks sound aligned to a human ear, and whether the synthesised
 practice-groove kit is pleasant to drum against.
+
+### Two lines of work were combined here (2026-12-29)
+
+This branch and the local `difficulty-tiers` branch split at `79df009` and both rewrote
+sync. This branch's `autosync.ts` won. From the other side came the difficulty tiers,
+the Homebrew PATH fix and `upgrade-alignment.ts`, which reads drift saved by the July
+build (four songs in the real library; every note still lands at the same time).
+
+**Left behind on purpose**, only on `difficulty-tiers`: the alignment scope,
+transcription corroboration (`auto-align.ts`), `estimateDrift` and `accuracy_harness.py`.
+Don't merge that branch; it would bring back a second sync engine.
 
 ## What's done
 
@@ -317,6 +333,63 @@ verified before publishing. Test fixtures under `tests/fixtures/` are gitignored
 and regenerable with `npm run test:fixtures`.
 
 ## Failed approaches
+
+**2026-07-26 — two ways to filter non-kit percussion out of the hi-hat lane.
+Both measured, both negative. Do not re-try either without a new idea.**
+
+Context: on *expectations*, the player reported hi-hat "speed-ups that sound
+like a cowbell" at 1:24, 1:37 and 2:49. The speed-up is REAL and charted — hat
+inter-onset drops from 220ms (8ths) to 110ms (16ths) at all three, exactly where
+reported. What could not be established is whether those notes are hi-hats or
+mis-labelled cowbell.
+
+- **Stem arbitration (other/drums energy ratio per note).** The idea: a note
+  whose energy lives in demucs' `other` stem rather than `drums` didn't come
+  from the kit. Measured per note, the ratio does not separate them — median
+  0.79 inside the reported windows vs 0.46 elsewhere, with p75 *higher*
+  elsewhere (2.48 vs 1.97). Any threshold that catches a quarter of the
+  suspect notes deletes ~30% of every hi-hat in the song.
+  **Trap that made this look promising:** ratio-of-medians across a window
+  reads 1.6–2.8× and looks decisive; median-of-per-note-ratios, which is what a
+  filter actually applies, reads ~1. Compute the statistic the filter will use.
+- **Spectral flatness >2kHz on the mix.** The idea: a cowbell is pitched
+  (flatness ~0.2 measured on the isolated `other` stem), a hi-hat is broadband.
+  On the MIX at the same onsets, both read ~0.62 — 0.624 in-window vs 0.620
+  elsewhere, 54% overlap against 50% for pure chance. The pitched element is
+  buried under the cymbal wash at the very instants that matter.
+
+**What does work today:** difficulty tiers. Min-gap thinning removes closely
+spaced notes by construction, so it deletes bursts without needing to know what
+they are — fastest gap in those windows goes 109ms → 230ms at Hard (44 of 80
+notes survive), 459ms at Medium. Not a diagnosis, but it is the mitigation.
+
+Seeded from the prior build so the dead ends are not re-walked. The first two
+were confirmed against the pinned dependencies during the port; the rest are
+inherited claims:
+
+- **Translucent vibrancy for the window background** — washes out to gray in
+  light mode. The fix was an opaque `#0a0a0f` plus forced dark in *both*
+  processes. Do not reintroduce vibrancy.
+- **Bundling `@julusian/midi`** — it locates its prebuilt binary at runtime
+  relative to its own package directory (via `pkg-prebuilds`), so an inlined
+  copy cannot find it. Must be externalized and asar-unpacked.
+- **Building gameplay lanes from layout components** — abandoned in favor of a
+  raw `<canvas>` on `requestAnimationFrame`. Per-frame note movement through a
+  component tree is the wrong tool.
+- **Trusting hot reload for main-process changes** — the Glaze dev session did
+  not cold-restart on rebuild, which is exactly why the items below are still
+  unverified.
+
+**Two Glaze comments proved wrong during the port — don't trust them if you
+read the reference sources:**
+
+- *"Input has no explicit destroy"* (`midi-service`) — false for
+  `@julusian/midi` 3.6.1, which exposes `destroy()`. The Glaze probe leaked a
+  CoreMIDI client per `listDevices()` call. The port destroys it explicitly.
+- *`await app.getPath(...)`* — `app.getPath` is synchronous in Electron.
+  Awaiting a non-promise silently works, which is why it survived; the port
+  drops the `await` and the cached-promise indirection built around it.
+
 
 Seeded from the prior build so the dead ends are not re-walked. The first two
 were confirmed against the pinned dependencies during the port; the rest are
