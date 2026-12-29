@@ -26,6 +26,7 @@ import type {
   SyncHints,
 } from "../../shared/types.js";
 import { NO_ALIGNMENT } from "../../shared/types.js";
+import { upgradeAlignment } from "../../shared/upgrade-alignment.js";
 import { logger } from "../logger.js";
 import {
   chartShape,
@@ -287,7 +288,7 @@ async function readSong(id: string): Promise<SongWithChart | null> {
     // letting `undefined` reach the renderer's judging math or the Sync screen.
     return {
       ...song,
-      alignment: song.alignment ?? NO_ALIGNMENT,
+      alignment: upgradeAlignment(song.alignment ?? NO_ALIGNMENT),
       bpm: song.bpm ?? null,
       analysisAudioFile: song.analysisAudioFile ?? null,
       // Everything imported before this field existed came from a real MIDI.
