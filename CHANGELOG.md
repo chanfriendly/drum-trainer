@@ -24,15 +24,17 @@ its information allows, behind one **Add songs** button.
 - **A MIDI's other instruments are kept** (`sync-hints.json`). Drums repeat every bar;
   chords usually don't. This took trusted songs from 14 to 24 of 24 held-out.
 - **Generated charts skip the search.** They come from the audio, so they start in
-  place. The old flow sent them to Sync, whose aligner landed 4 of 24 test songs: a
+  place. The old flow sent them to Sync, whose aligner landed 17 of 31 real recordings: a
   correct chart could be moved to a wrong beat and then look like bad transcription.
+- **When unsure, the app separates the drums itself and listens again.** Only then,
+  because it takes a minute. It settled half of the unsure test songs.
 - **Stems are mixed in the renderer** and POSTed back over `song-audio://`, because
   only Chromium decodes every format we accept and audio must not cross IPC.
 
 **Discovered**
 
 - **The 44% transcription score measured the aligner as much as the model.** A
-  perfect transcription scores 32% under that method. See `scripts/eval/README.md`.
+  perfect transcription scores 32-56% under that method. See `scripts/eval/README.md`.
 - Landing on *a* drum proves little: with bars inserted, 80-92% of notes still hit
   the right kind of drum, because grooves repeat. That is why the check needs chance
   and near-miss comparisons rather than a hit rate.

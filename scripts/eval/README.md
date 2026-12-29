@@ -2,36 +2,52 @@
 
 ## Automatic sync (2026-12-29)
 
-`src/renderer/lib/autosync.ts`, measured on songs whose true answer is known.
-
-**The songs.** 48 performances from the Groove MIDI Dataset (Google Magenta): people
-playing drums, with the audio and every hit's exact time. Each got a synthesized
-band, and a "MIDI you might download" was made from it by quantizing, dropping and
-adding notes, changing the tempo, and in some songs adding or removing bars. 24 were
-used for building; the other 24 were scored once, after the trust rule was fixed.
+`src/renderer/lib/autosync.ts`, measured on songs whose true answer is known. In each,
+a "MIDI you might download" was made from the true hits by changing the tempo,
+drifting it, dropping and misnaming notes, and in some songs adding two bars.
 
 **"Landed"** means at least 75% of chart notes are within 50ms of a real hit of the
-same drum. **"Trusted"** means the app would show no badge.
+same drum. **"Trusted"** means the app would show no badge. The trust rule was fixed
+before any of these songs were scored. Do not re-tune on them.
 
-Held-out 24:
+### Real recordings (31 songs, drums-only MIDI)
 
-| what you supply | landed | trusted | trusted but not landed |
-| --- | --- | --- | --- |
-| recording + full-band MIDI | 24 | 24 | 0 |
-| recording + drum stem + drums-only MIDI | 24 | 21 | 0 |
-| recording + drums-only MIDI | 23 | 14 | 1 (at 73%) |
-| the old aligner, recording + drums-only MIDI | 4 | 1 | not counted |
+Random 60-second excerpts from STAR Drums (Zenodo 15690078): real bands and singers,
+with the drums re-played from a known chart, which is what makes the truth exact.
 
-Given the wrong song on purpose, 5 of 72 pairings were still trusted (2, 2 and 1 of
-24, in the order above).
+| listening to | landed | trusted | trusted but wrong | wrong song trusted |
+| --- | --- | --- | --- | --- |
+| the recording | 30 | 29 | 1 (a bar off) | **6** |
+| the recording + a stem separated by htdemucs | 31 | 28 | 0 | 4 |
+| the recording, old aligner | 17 | 14 | 1 | not counted |
 
-**Read these as optimistic.** The band is synthesized and its chords match the MIDI
-exactly, which real downloads won't. No commercial recording with a downloaded MIDI
-has been scored yet. Do not re-tune on the held-out set.
+Notes that landed are typically 8ms from the truth. The last column is the known weak
+spot: a MIDI of a different song often goes unnoticed.
+
+### Real drummers, synthesized band (24 held-out songs)
+
+From the Groove MIDI Dataset (Google Magenta): full songs with sloppier, more human
+drumming than above, under a deliberately loud band.
+
+| what you supply | landed | trusted | trusted but wrong | wrong song trusted |
+| --- | --- | --- | --- | --- |
+| recording + full-band MIDI | 24 | 24 | 0 | 2 |
+| recording + stem separated by htdemucs + drums-only MIDI | 24 | 20 | 0 | 2 |
+| recording + drums-only MIDI | 23 | 14 | 1 | 1 |
+| old aligner, recording + drums-only MIDI | 4 | 1 | not counted | not counted |
+
+The full-band row is optimistic: the synthesized band plays exactly the MIDI's chords.
+
+**Why the app separates the drums only when unsure.** A second try with a stem settled
+6 of the 12 unsure songs across both sets, and let 2 more of 55 wrong songs through.
+It takes about a minute, so confident songs skip it.
+
+**Still untested:** a commercial recording with a MIDI someone downloaded.
 
 Game charts and generated charts are checked in place, not searched for
-(`checkInPlace`). Held-out: a declared 250ms delay was applied the right way round in
-8 of 8, a 25ms lag was found to within 9ms in 7 of 8, and 0 of 24 wrong songs passed.
+(`checkInPlace`). On the Groove songs, a declared 250ms delay was applied the right
+way round in 8 of 8, a 25ms lag was found to within 9ms in 7 of 8, and 0 of 24 wrong
+songs passed.
 
 ## Scoring generated charts: `npm run eval:songs -- <folder>`
 
@@ -39,13 +55,18 @@ Put `Song.mp3` and a human `Song.mid` side by side. Each song is transcribed as 
 app would, and compared with the human chart after `autoSync` has placed it.
 
 **This replaces the ~44% below, which measured the ruler as much as the model.** That
-number placed each human chart with a straight line. The same method applied to a
-PERFECT transcription (the held-out songs' true hits) scores a mean of **32%** at
-±25ms, range 11-69%. This command scores the same perfect answer at **70%** (84% at
-±50ms); the rest is the human chart being quantized where the drummer wasn't. So:
+number placed each human chart with a straight line. Grading a PERFECT transcription
+(the true hits) at ±25ms:
+
+| | old method | this command |
+| --- | --- | --- |
+| 31 real recordings | 56% | 86% |
+| 24 Groove songs | 32% | 70% |
+
+The gap below 100 is the human chart itself: dropped, misnamed and nudged notes. So:
 
 - 44% is not evidence the model is that bad, nor that it is good. It needs re-running.
-- Compare scores with that ~70 ceiling, not with 100.
+- Compare scores with a ceiling of 70-86, not with 100.
 - "Footloose 9%" may be an alignment failure. Re-score before writing a song off.
 
 ---

@@ -34,7 +34,8 @@ kind it can:
 | `midi` | audio + any drum MIDI, optional drum stem | `autoSync` fits a bending map |
 | `audio` | audio alone, optional drum stem | waits for "Guess from audio", then checked in place |
 
-Every song ends with a verdict: no badge, **Check sync**, or **Not synced**. Sync is
+If the app isn't sure and the Python tools are installed, it separates the drums and
+tries once more. Every song ends with a verdict: no badge, **Check sync**, or **Not synced**. Sync is
 now only for the last two.
 
 **Verified** by driving the real built app on Linux: a game folder with separate
@@ -42,8 +43,12 @@ instruments (100% of notes on real hits), a dropped `.sng`, MP3 + full-band MIDI
 extra bars, FLAC + drums-only MIDI at another tempo, a wrong-song pair (badged), audio
 alone, the Sync screen, gameplay drawing, and a song saved by the old version.
 
-**Not verified:** anything on macOS; a real kit; a real record with a downloaded MIDI;
-the drum model itself (only its wrapper, with a stand-in).
+**Measured** on 31 real recordings (drums-only MIDI): 30 landed, 29 without a badge, 1 of
+those a bar off. With a separated stem: 31, 28 and 0. Weak spot: a wrong song's MIDI passed 6 of 31 times.
+
+**Not verified:** anything on macOS; a real kit; a record with a MIDI someone downloaded;
+the drum model and the separator inside the app (only their wrapper, with stand-ins).
+The separator itself ran on all 55 test songs.
 
 ### Read this before touching timing or imports
 
@@ -247,7 +252,7 @@ Prioritised. The top item is the real project now.
 
 1. **Try it on the Mac with real songs.** `npm install && npm run dev`, then add the ten
    recordings that have human MIDIs. Every one should be unbadged and sound right at
-   Start, Middle and End. This is the first test on real records: write down any that
+   Start, Middle and End. This is the first test with downloaded MIDIs: write down any that
    is badged but right, or unbadged but wrong.
 2. **Re-score generated charts on the same ten**: `npm run eval:songs -- <folder>`. The
    old 44% is not trustworthy (`scripts/eval/README.md`). Only then decide whether the

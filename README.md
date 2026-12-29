@@ -93,7 +93,8 @@ spec sheet. Redo it if someone else sits down.
 together. You can add several songs, or a folder of them, in one go.
 
 The app sorts out what each file is, lines the chart up with the recording, and
-checks its own answer. Then one of these is true:
+checks its own answer. If it isn't sure and the setup for guessing charts is
+installed, it separates the drums and listens again, which takes about a minute. Then one of these is true:
 
 - **No badge.** It's ready to play.
 - **Check sync.** The app isn't sure. Hover for the reason, click to fix it.
@@ -168,11 +169,13 @@ depends on the song.
 
 ### Syncing
 
-- **Tested on real drumming, not yet on real records.** The numbers in
-  [`scripts/eval/README.md`](scripts/eval/README.md) come from recorded drummers with
-  a synthesized band. Downloaded MIDIs of commercial songs will be messier.
-- **"No badge" is not a guarantee.** In those tests about 1 wrong-song pairing in 14
-  still passed the check.
+- **It will sometimes be a bar off.** On 31 excerpts of real recordings with a
+  drums-only MIDI, 28 were placed right without a badge, 2 were badged, and 1 was
+  wrong with no badge. A whole-band MIDI or a drum stem does better. Details:
+  [`scripts/eval/README.md`](scripts/eval/README.md).
+- **It doesn't reliably notice the wrong song.** Given a MIDI of a different song, it
+  failed to warn in 6 of those 31. If the notes look nothing like what you hear,
+  check that the MIDI is for that song.
 - **Your ear can't always settle it.** At an offset a full beat wrong, 87% of preview
   clicks still landed on a real drum in one song. If two positions sound equally
   good, listen to a fill.
