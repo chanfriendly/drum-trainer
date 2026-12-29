@@ -159,3 +159,19 @@ export function looksHarmonic(shape: ChartShape, usedPercussionTracks: boolean):
   if (shape.eventCount < 8) return false; // too little to judge
   return shape.chordRatio >= 0.5 && shape.medianGapSec >= 0.5;
 }
+
+/**
+ * Did chart generation fail on this song?
+ *
+ * The model has one unmistakable way of falling apart on recordings unlike the
+ * rock it was trained on: everything becomes a tom. Measured on Hounds of Love:
+ * 62-67% toms, no hi-hats, no cymbals. No real drum part looks like that, so it is
+ * worth telling the player before they practise it. This only catches collapse; a
+ * chart that passes can still be mediocre.
+ */
+export function looksCollapsed(chart: ChartNote[]): boolean {
+  if (chart.length < 50) return false; // too little to judge
+  const share = (notes: number[]): number =>
+    chart.filter((n) => notes.includes(n.midiNote)).length / chart.length;
+  return share([41, 43, 45, 47, 48, 50]) > 0.5 && share([42, 44, 46, 49, 51]) < 0.05;
+}

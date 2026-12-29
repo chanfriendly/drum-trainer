@@ -10,10 +10,12 @@
  * src/main/ipc/. The shape here IS the contract.
  */
 
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 
 import type {
+  ImportResult,
   ImportSongInput,
+  IntakeResult,
   MidiDevice,
   MidiNoteEvent,
   ResultInput,
@@ -21,6 +23,7 @@ import type {
   SongMeta,
   SongResult,
   SongWithChart,
+  SyncHints,
   TranscriptionResult,
 } from "../shared/types.js";
 
@@ -47,7 +50,14 @@ const api = {
       subscribe<MidiNoteEvent>("midi:note", callback),
   },
   songs: {
-    import: (input: ImportSongInput): Promise<SongMeta> => ipcRenderer.invoke("songs:import", input),
+    /** Work out what a pile of files and folders amounts to. Imports nothing. */
+    inspect: (paths: string[]): Promise<IntakeResult> => ipcRenderer.invoke("songs:inspect", paths),
+    import: (input: ImportSongInput): Promise<ImportResult> =>
+      ipcRenderer.invoke("songs:import", input),
+    /** The MIDI's other instruments and declared delays, for auto-sync. */
+    getSyncHints: (id: string): Promise<SyncHints> => ipcRenderer.invoke("songs:getSyncHints", id),
+    /** Switch to the mix just uploaded over song-audio://, and drop its stems. */
+    adoptMix: (id: string): Promise<SongMeta> => ipcRenderer.invoke("songs:adoptMix", id),
     list: (): Promise<SongMeta[]> => ipcRenderer.invoke("songs:list"),
     get: (id: string): Promise<SongWithChart> => ipcRenderer.invoke("songs:get", id),
     delete: (id: string): Promise<{ ok: true }> => ipcRenderer.invoke("songs:delete", id),
@@ -60,8 +70,11 @@ const api = {
      * Generate a drum chart from a song's audio. Explicit and user-initiated —
      * never a fallback for a missing MIDI. See transcription-service.ts.
      */
-    transcribeFromAudio: (audioPath: string): Promise<TranscriptionResult> =>
-      ipcRenderer.invoke("songs:transcribeFromAudio", { audioPath }),
+    transcribeFromAudio: (
+      audioPaths: string[],
+      drumStemPath: string | null,
+    ): Promise<TranscriptionResult> =>
+      ipcRenderer.invoke("songs:transcribeFromAudio", { audioPaths, drumStemPath }),
     /** Stage messages while a transcription runs ("isolating drums…"). */
     onTranscribeProgress: (callback: (stage: string) => void): (() => void) =>
       subscribe<string>("songs:transcribeProgress", callback),
@@ -70,7 +83,9 @@ const api = {
       ipcRenderer.invoke("songs:setAnalysisAudio", { id, path }),
     /** Native open dialogs — the renderer cannot reach the filesystem itself. */
     pickAudio: (): Promise<string | null> => ipcRenderer.invoke("dialog:pickAudio"),
-    pickMidi: (): Promise<string | null> => ipcRenderer.invoke("dialog:pickMidi"),
+    pickSong: (): Promise<string[]> => ipcRenderer.invoke("dialog:pickSong"),
+    /** Where a dropped file lives on disk. Only Electron can answer this. */
+    pathForFile: (file: File): string => webUtils.getPathForFile(file),
   },
   results: {
     list: (songId: string): Promise<SongResult[]> => ipcRenderer.invoke("results:list", songId),

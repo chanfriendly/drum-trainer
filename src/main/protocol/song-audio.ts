@@ -12,16 +12,22 @@
  * without a 206 response the <audio> element cannot seek, and gameplay that
  * starts anywhere but 0:00 silently fails to scrub. That makes this the one
  * place where getting "just serve the file" wrong costs a debugging session.
+ *
+ * It also ACCEPTS one thing: a POST of `audio.wav`, the renderer's mixdown of a
+ * song that arrived as separate instrument files. Only the renderer can decode
+ * audio and only main can write files, and audio bytes don't cross IPC.
  */
 
 import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as path from "node:path";
 import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 
 import { app, protocol } from "electron";
 
 import { logger } from "../logger.js";
+import { MIX_FILE } from "../services/library-service.js";
 
 const SCHEME = "song-audio";
 
@@ -31,6 +37,7 @@ const MIME_BY_EXT: Record<string, string> = {
   ".m4a": "audio/mp4",
   ".aac": "audio/aac",
   ".ogg": "audio/ogg",
+  ".opus": "audio/ogg",
   ".flac": "audio/flac",
 };
 
@@ -86,7 +93,7 @@ export function registerSongAudioScheme(): void {
  */
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, HEAD",
+  "Access-Control-Allow-Methods": "GET, HEAD, POST",
   "Access-Control-Allow-Headers": "Range",
   // Range requests are useless to a client that can't read the range headers.
   "Access-Control-Expose-Headers": "Content-Length, Content-Range, Accept-Ranges",
@@ -144,6 +151,26 @@ function fileStream(filePath: string, start: number, end: number): ReadableStrea
   return Readable.toWeb(node) as ReadableStream<Uint8Array>;
 }
 
+/**
+ * Write an uploaded mix. Only ever `audio.wav`, only into a song that already
+ * exists, and via a temporary name so a cut-off upload can't look finished.
+ */
+async function receiveMix(request: Request, file: string, filePath: string): Promise<Response> {
+  if (file !== MIX_FILE || !request.body) return textResponse(400, "Not a mix upload");
+  if (!fs.existsSync(path.dirname(filePath))) return textResponse(404, "No such song");
+  const partial = `${filePath}.part`;
+  try {
+    const body = request.body as Parameters<typeof Readable.fromWeb>[0];
+    await pipeline(Readable.fromWeb(body), fs.createWriteStream(partial));
+    await fsp.rename(partial, filePath);
+    return textResponse(200, "ok");
+  } catch (error) {
+    await fsp.rm(partial, { force: true });
+    logger.error("protocol", "Mix upload failed", error);
+    return textResponse(500, "Could not save the mixed audio");
+  }
+}
+
 export function handleSongAudioRequests(): void {
   protocol.handle(SCHEME, async (request) => {
     const url = new URL(request.url);
@@ -157,6 +184,8 @@ export function handleSongAudioRequests(): void {
       logger.warn("protocol", "Rejected unsafe song-audio path", { id, file });
       return textResponse(400, "Invalid path");
     }
+
+    if (request.method === "POST") return receiveMix(request, file, filePath);
 
     let size: number;
     try {

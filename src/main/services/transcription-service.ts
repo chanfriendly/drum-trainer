@@ -65,18 +65,24 @@ export const SETUP_HELP =
 /**
  * Generate a chart from a song's audio.
  *
+ * @param audioPaths The recording. More than one means separated instruments,
+ *   which the script adds back together first.
+ * @param drumStemPath A drum stem the player already has. Used instead of
+ *   separating one, which saves about a minute and is usually cleaner.
  * @param onProgress Receives the script's stage lines, so a long job can say
  *   what it is doing. Separation alone can take a minute.
  */
 export async function transcribeFromAudio(
-  audioPath: string,
+  audioPaths: string[],
+  drumStemPath: string | null,
   onProgress: (stage: string) => void,
 ): Promise<TranscriptionResult> {
   const toolchain = findToolchain();
   if (!toolchain) throw new Error(SETUP_HELP);
 
-  if (!fs.existsSync(audioPath)) {
-    throw new Error(`Could not read the audio file "${path.basename(audioPath)}".`);
+  const missing = audioPaths.find((p) => !fs.existsSync(p));
+  if (audioPaths.length === 0 || missing) {
+    throw new Error(`Could not read the audio file "${path.basename(missing ?? "")}".`);
   }
 
   // Output lands beside the app's data, not next to the user's music, so a
@@ -84,10 +90,13 @@ export async function transcribeFromAudio(
   const outDir = path.join(app.getPath("userData"), "transcriptions", String(Date.now()));
   await fs.promises.mkdir(outDir, { recursive: true });
 
-  logger.info("transcribe", "Starting", { audio: path.basename(audioPath), outDir });
+  logger.info("transcribe", "Starting", { audio: audioPaths.map((p) => path.basename(p)), outDir });
 
   return new Promise<TranscriptionResult>((resolve, reject) => {
-    const child = spawn(toolchain.python, [toolchain.script, audioPath, outDir]);
+    const args = [toolchain.script, audioPaths[0], outDir];
+    for (const extra of audioPaths.slice(1)) args.push("--add", extra);
+    if (drumStemPath) args.push("--stem", drumStemPath);
+    const child = spawn(toolchain.python, args);
 
     let stdout = "";
     let stderr = "";

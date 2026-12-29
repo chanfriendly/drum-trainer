@@ -169,8 +169,10 @@ export interface SongMeta {
   /**
    * Where this song's notes came from.
    *
-   * `"midi"` — a MIDI file the player supplied. `"transcribed"` — generated
-   * from the audio by the offline model.
+   * `"package"` — a rhythm-game song folder or `.sng`: a person charted it
+   * against this exact audio, so it needs no syncing. `"midi"` — a MIDI file the
+   * player supplied. `"transcribed"` — generated from the audio by the offline
+   * model.
    *
    * This exists so the app can never be quiet about it. Charting from audio is
    * forbidden as a silent FALLBACK (CLAUDE.md critical rule 2) because a score
@@ -179,7 +181,16 @@ export interface SongMeta {
    * are a guess. Songs written before this field default to `"midi"`, which is
    * true of all of them.
    */
-  chartSource: "midi" | "transcribed";
+  chartSource: ChartSource;
+  /**
+   * Instrument tracks still waiting to be mixed into one file, or null.
+   *
+   * Game songs often ship as separate guitar/bass/drums/vocals files. Only the
+   * renderer can decode audio, so import copies them and the renderer mixes them
+   * straight after. Until then `audioFile` is one of them, so a song whose mix
+   * failed still plays something.
+   */
+  pendingStems: string[] | null;
 }
 
 export type ChartSource = "package" | "midi" | "transcribed";
@@ -189,13 +200,40 @@ export interface SongWithChart extends SongMeta {
 }
 
 export interface ImportSongInput {
-  audioPath: string;
-  midiPath: string;
+  /** Playback audio. More than one means instrument stems to be mixed together. */
+  audioPaths: string[];
+  /** A .mid/.midi/.chart file, or a .sng (which also contains the audio). */
+  chartPath: string;
   name?: string;
-  /** Defaults to "midi". Set by the transcription flow. */
-  chartSource?: "midi" | "transcribed";
+  chartSource: ChartSource;
   /** Optional drum stem to attach as Sync's analysis audio at import time. */
   analysisAudioPath?: string;
+}
+
+/**
+ * What a pile of dropped files amounts to. Best kind first — see
+ * main/services/intake.ts for how each is recognised.
+ */
+export interface ImportPlan {
+  /** `"audio"` has no chart: it can only be played after generating one. */
+  kind: ChartSource | "audio";
+  name: string;
+  audioPaths: string[];
+  chartPath: string | null;
+  /** An isolated drum track, if one was among the files. */
+  drumStemPath: string | null;
+}
+
+export interface IntakeResult {
+  plans: ImportPlan[];
+  /** Things we were given and couldn't use, phrased for the player. */
+  problems: string[];
+}
+
+/** A freshly imported song, plus anything the player should know about its chart. */
+export interface ImportResult {
+  song: SongMeta;
+  warnings: string[];
 }
 
 /** What a chart-generation run produced. Crosses IPC, so it lives here. */

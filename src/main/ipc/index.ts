@@ -16,9 +16,10 @@ import * as midi from "../services/midi-service.js";
 import * as library from "../services/library-service.js";
 import * as results from "../services/results-service.js";
 import * as transcription from "../services/transcription-service.js";
-import { pickAudioFile, pickMidiFile } from "../dialogs.js";
+import { inspect } from "../services/intake.js";
+import { pickAudioFile, pickSongFiles } from "../dialogs.js";
 import { logger } from "../logger.js";
-import type { JudgmentBreakdown, DrumType } from "../../shared/types.js";
+import type { DrumType, JudgmentBreakdown, SyncCheck, SyncWarp } from "../../shared/types.js";
 
 function asRecord(value: unknown): Record<string, unknown> {
   if (typeof value !== "object" || value === null) {
@@ -39,6 +40,36 @@ function asNumber(value: unknown, field: string): number {
     throw new Error(`Expected number for "${field}".`);
   }
   return value;
+}
+
+function asStrings(value: unknown, field: string): string[] {
+  if (!Array.isArray(value)) throw new Error(`Expected a list for "${field}".`);
+  return value.map((v) => asString(v, field));
+}
+
+function asPairs(value: unknown, field: string): [number, number][] {
+  if (!Array.isArray(value)) throw new Error(`Expected a list for "${field}".`);
+  return value.map((v: unknown) => {
+    if (!Array.isArray(v) || v.length !== 2 || !v.every(Number.isFinite)) {
+      throw new Error(`Expected pairs of numbers for "${field}".`);
+    }
+    return [v[0], v[1]] as [number, number];
+  });
+}
+
+function asWarp(value: unknown): SyncWarp {
+  const warp = asRecord(value);
+  return { anchors: asPairs(warp.anchors, "anchors"), skip: asPairs(warp.skip, "skip") };
+}
+
+function asCheck(value: unknown): SyncCheck {
+  const check = asRecord(value);
+  return {
+    trusted: check.trusted === true,
+    hitRate: asNumber(check.hitRate, "hitRate"),
+    chanceRate: asNumber(check.chanceRate, "chanceRate"),
+    reason: typeof check.reason === "string" ? check.reason : null,
+  };
 }
 
 /** Broadcast to every open window. */
@@ -70,28 +101,42 @@ export function registerHandlers(): void {
 
   // ── File pickers ────────────────────────────────────────────────────
   ipcMain.handle("dialog:pickAudio", () => pickAudioFile());
-  ipcMain.handle("dialog:pickMidi", () => pickMidiFile());
+  ipcMain.handle("dialog:pickSong", () => pickSongFiles());
 
   // ── Song library ────────────────────────────────────────────────────
+  ipcMain.handle("songs:inspect", (_event, arg: unknown) => inspect(asStrings(arg, "paths")));
+
   ipcMain.handle("songs:import", (_event, arg: unknown) => {
     const obj = asRecord(arg);
+    const source = obj.chartSource;
+    if (source !== "package" && source !== "midi" && source !== "transcribed") {
+      throw new Error(`Invalid chart source: ${String(source)}`);
+    }
     return library.importSong({
-      audioPath: asString(obj.audioPath, "audioPath"),
-      midiPath: asString(obj.midiPath, "midiPath"),
+      audioPaths: asStrings(obj.audioPaths, "audioPaths"),
+      chartPath: asString(obj.chartPath, "chartPath"),
       name: typeof obj.name === "string" ? obj.name : undefined,
-      chartSource: obj.chartSource === "transcribed" ? "transcribed" : "midi",
+      chartSource: source,
       analysisAudioPath:
         typeof obj.analysisAudioPath === "string" ? obj.analysisAudioPath : undefined,
     });
   });
+
+  ipcMain.handle("songs:getSyncHints", (_event, arg: unknown) =>
+    library.getSyncHints(asString(arg, "id")),
+  );
+
+  ipcMain.handle("songs:adoptMix", (_event, arg: unknown) => library.adoptMix(asString(arg, "id")));
 
   // Is the Python toolchain present? The renderer asks before offering the
   // feature, so an unset-up machine gets an explanation instead of a failure.
   ipcMain.handle("songs:canTranscribe", () => transcription.findToolchain() !== null);
 
   ipcMain.handle("songs:transcribeFromAudio", async (event, arg: unknown) => {
-    const audioPath = asString(asRecord(arg).audioPath, "audioPath");
-    return transcription.transcribeFromAudio(audioPath, (stage) => {
+    const obj = asRecord(arg);
+    const audioPaths = asStrings(obj.audioPaths, "audioPaths");
+    const stemPath = typeof obj.drumStemPath === "string" ? obj.drumStemPath : null;
+    return transcription.transcribeFromAudio(audioPaths, stemPath, (stage) => {
       // Progress goes to the requesting window only — this is one user's job,
       // not app-wide state.
       if (!event.sender.isDestroyed()) event.sender.send("songs:transcribeProgress", stage);
@@ -114,11 +159,14 @@ export function registerHandlers(): void {
     if (source !== "none" && source !== "auto" && source !== "manual") {
       throw new Error(`Invalid alignment source: ${String(source)}`);
     }
+    // Rebuilt field by field, so anything not listed here is silently lost.
     return library.setAlignment(asString(obj.id, "id"), {
       offsetMs: asNumber(alignment.offsetMs, "offsetMs"),
       tempoScale: asNumber(alignment.tempoScale, "tempoScale"),
       source,
       confidence: asNumber(alignment.confidence, "confidence"),
+      ...(alignment.warp !== undefined && { warp: asWarp(alignment.warp) }),
+      ...(alignment.check !== undefined && { check: asCheck(alignment.check) }),
     });
   });
 

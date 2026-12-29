@@ -169,18 +169,6 @@ export function onsetEnvelope(mono: Float32Array, sampleRate = ANALYSIS_SAMPLE_R
   return { strength: flux, fps: sampleRate / HOP };
 }
 
-/** Downmix to mono. Resampling is the caller's job (use an OfflineAudioContext). */
-export function toMono(channels: Float32Array[]): Float32Array {
-  if (channels.length === 1) return channels[0];
-  const out = new Float32Array(channels[0].length);
-  for (let i = 0; i < out.length; i++) {
-    let sum = 0;
-    for (const ch of channels) sum += ch[i];
-    out[i] = sum / channels.length;
-  }
-  return out;
-}
-
 // ── Alignment search ──────────────────────────────────────────────────
 
 /** Mean envelope strength where the mapped notes land. Higher = better lock. */

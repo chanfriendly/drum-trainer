@@ -1,14 +1,13 @@
 /**
- * Library — the song list. Import, play, delete.
+ * Library — the song list. Add, play, delete.
  *
- * Ported from the Glaze build with @glaze/core/components swapped for local
- * Tailwind primitives, and two additions the original couldn't have:
- *  - file pickers go through IPC (the renderer has no filesystem access here)
- *  - each row shows whether the song is SYNCED, because an unaligned song judges
- *    as gibberish and the player needs to know that before blaming their playing
+ * There is ONE way in: give it files (button or drop) and it works out what they
+ * are — see use-add-songs.ts. Each row shows when a song's sync needs a human,
+ * because a misaligned song judges as gibberish and the player needs to know that
+ * before blaming their playing.
  */
 
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -22,7 +21,7 @@ import {
   WandSparklesIcon,
 } from "lucide-react";
 
-import type { Difficulty, SongMeta, SongResult } from "../../shared/types.js";
+import type { Difficulty, ImportPlan, SongMeta, SongResult } from "../../shared/types.js";
 import {
   Badge,
   Button,
@@ -33,6 +32,7 @@ import {
   useToast,
 } from "../components/ui.js";
 import { formatDuration } from "../lib/drums.js";
+import { useAddSongs } from "../lib/use-add-songs.js";
 
 const DIFFICULTY_COLOR: Record<Difficulty, string> = {
   Easy: "#22c55e",
@@ -79,10 +79,12 @@ export function LibraryView() {
   const songs = songsQuery.data ?? [];
   const bestResults = useBestResults(songs.map((s) => s.id));
 
-  const refresh = () => {
+  const refresh = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ["songs"] });
     void queryClient.invalidateQueries({ queryKey: ["best-results"] });
-  };
+    // Sync writes to the full song, which Gameplay and Sync read separately.
+    void queryClient.invalidateQueries({ queryKey: ["song"] });
+  }, [queryClient]);
 
   // Whether to offer chart generation at all. The toolchain is a ~2GB external
   // Python install, so on a machine without it the button must not exist rather
@@ -92,68 +94,26 @@ export function LibraryView() {
     queryFn: () => window.drumTrainer.songs.canTranscribe(),
   });
 
-  const [transcribeStage, setTranscribeStage] = useState<string | null>(null);
-  useEffect(() => window.drumTrainer.songs.onTranscribeProgress(setTranscribeStage), []);
+  const { add, generate, dismiss, chartless, progress } = useAddSongs(refresh);
+  const busy = progress !== null;
+  const pick = async (alsoUse: string[] = []) => {
+    const chosen = await window.drumTrainer.songs.pickSong();
+    if (chosen.length > 0) await add([...alsoUse, ...chosen]);
+  };
 
-  /**
-   * Audio only: generate the chart, import it, and go straight to Sync.
-   *
-   * The chart is recorded as `transcribed` so nothing downstream can present
-   * guessed notes as if they were a real chart — see CLAUDE.md critical rule 2,
-   * which forbids INFERRING a chart silently, not doing it on request.
-   */
-  const transcribeMutation = useMutation({
-    mutationFn: async () => {
-      const audioPath = await window.drumTrainer.songs.pickAudio();
-      if (!audioPath) return null;
-      setTranscribeStage("starting…");
-      const result = await window.drumTrainer.songs.transcribeFromAudio(audioPath);
-      const meta = await window.drumTrainer.songs.import({
-        audioPath,
-        midiPath: result.midiPath,
-        chartSource: "transcribed",
-        analysisAudioPath: result.stemPath ?? undefined,
-      });
-      return { meta, result };
+  // dragenter/leave fire for every child crossed, so count rather than toggle.
+  const [dragDepth, setDragDepth] = useState(0);
+  const dropZone = {
+    onDragEnter: () => setDragDepth((d) => d + 1),
+    onDragLeave: () => setDragDepth((d) => Math.max(0, d - 1)),
+    onDragOver: (e: React.DragEvent) => e.preventDefault(), // or the drop is refused
+    onDrop: (e: React.DragEvent) => {
+      e.preventDefault();
+      setDragDepth(0);
+      if (busy) return;
+      void add([...e.dataTransfer.files].map(window.drumTrainer.songs.pathForFile).filter(Boolean));
     },
-    onSuccess: (payload) => {
-      setTranscribeStage(null);
-      if (!payload) return;
-      const { meta, result } = payload;
-      for (const warning of result.warnings) toast.error(warning);
-      toast.success(`Generated ${meta.noteCount} notes for “${meta.name}” — now sync it.`);
-      refresh();
-      // Straight to Sync: a fresh chart is unaligned, and an unaligned song
-      // plays as nonsense, which reads as "the transcription is broken".
-      void navigate({ to: "/sync/$songId", params: { songId: meta.id } });
-    },
-    onError: (error: Error) => {
-      setTranscribeStage(null);
-      toast.error(error.message);
-    },
-  });
-
-  const importMutation = useMutation({
-    mutationFn: async () => {
-      // Two dialogs, audio then MIDI. Cancelling either aborts cleanly —
-      // `null` is a user decision, not an error to report.
-      const audioPath = await window.drumTrainer.songs.pickAudio();
-      if (!audioPath) return null;
-      const midiPath = await window.drumTrainer.songs.pickMidi();
-      if (!midiPath) return null;
-      return window.drumTrainer.songs.import({ audioPath, midiPath });
-    },
-    onSuccess: (meta) => {
-      if (!meta) return; // cancelled
-      toast.success(`Imported “${meta.name}” — ${meta.noteCount} notes, ${meta.difficulty}`);
-      refresh();
-    },
-    onError: (error: Error) => {
-      // The backend's messages are written for humans ("No drum notes found in
-      // that MIDI file..."), so show them rather than a generic failure.
-      toast.error(error.message);
-    },
-  });
+  };
 
   const deleteMutation = useMutation({
     mutationFn: (song: SongMeta) => window.drumTrainer.songs.delete(song.id),
@@ -165,7 +125,7 @@ export function LibraryView() {
   });
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="relative flex h-full flex-col" {...dropZone}>
       <header className="titlebar-drag flex h-13 shrink-0 items-center justify-between border-b border-border-subtle pl-20 pr-3">
         <span className="text-sm font-semibold">Drum Trainer</span>
         <div className="flex items-center gap-2">
@@ -176,60 +136,38 @@ export function LibraryView() {
           >
             <SettingsIcon className="size-4" />
           </Button>
-          <InfoTip label="What makes a good import">
-            <div className="space-y-2.5">
-              <p className="font-medium text-text-primary">A song is two files: audio + MIDI.</p>
-              <p>
-                The MIDI holds the drum chart — the app never guesses notes from audio, so the
-                chart is only as good as the MIDI you give it.
-              </p>
-              <ul className="space-y-1.5">
-                <li>
-                  <span className="text-text-primary">Audio:</span> mp3, m4a, wav, aac, ogg, or
-                  flac. Lossless (flac/wav) is best, but any of these work.
-                </li>
-                <li>
-                  <span className="text-text-primary">MIDI:</span> a .mid with a real drum track.
-                  No standalone .mid? Export one from{" "}
-                  <span className="text-text-primary">MuseScore or Guitar Pro</span> — digital
-                  sheet music exports MIDI directly.
-                </li>
-              </ul>
-              <p>
-                <span className="text-text-primary">Then sync it.</span> A recording and a
-                transcription rarely share a clock, so every song needs the Sync step before the
-                chart lines up with what you hear. Songs recorded to a click (most modern music)
-                sync in seconds; older or live takes may drift — the Sync screen tells you which.
-              </p>
-              <p className="text-text-muted/80">
-                Scanned/paper sheet music won&apos;t work — only digital scores export to MIDI.
-              </p>
-            </div>
+          <InfoTip label="What to give it">
+            <WhatToGiveIt />
           </InfoTip>
-          {canTranscribe.data && (
-            <Button
-              onClick={() => transcribeMutation.mutate()}
-              disabled={transcribeMutation.isPending || importMutation.isPending}
-              title="Only have the audio? Generate a drum chart from it."
-            >
-              <WandSparklesIcon className="size-4" />
-              {transcribeMutation.isPending
-                ? (transcribeStage ?? "Working…")
-                : "Audio only…"}
-            </Button>
-          )}
-          <Button
-            variant="accent"
-            onClick={() => importMutation.mutate()}
-            disabled={importMutation.isPending || transcribeMutation.isPending}
-          >
+          <Button variant="accent" onClick={() => void pick()} disabled={busy}>
             <PlusIcon className="size-4" />
-            {importMutation.isPending ? "Importing…" : "Import Song"}
+            Add songs
           </Button>
         </div>
       </header>
 
+      {progress && (
+        <div
+          role="status"
+          className="flex shrink-0 items-center gap-3 border-b border-border-subtle bg-surface-raised px-4 py-2.5 text-sm text-text-muted"
+        >
+          <span className="size-4 shrink-0 animate-spin rounded-full border-2 border-border-subtle border-t-text-muted" />
+          <span className="truncate">{progress}</span>
+        </div>
+      )}
+
       <main className="flex-1 overflow-auto">
+        {chartless.map((plan) => (
+          <NeedsChart
+            key={plan.audioPaths[0]}
+            plan={plan}
+            busy={busy}
+            canGenerate={canTranscribe.data === true}
+            onAddMidi={() => void pick([...plan.audioPaths, ...(plan.drumStemPath ? [plan.drumStemPath] : [])])}
+            onGenerate={() => void generate(plan)}
+            onDismiss={() => dismiss(plan)}
+          />
+        ))}
         {songsQuery.isLoading ? (
           <Spinner label="Loading library…" />
         ) : songsQuery.isError ? (
@@ -241,30 +179,13 @@ export function LibraryView() {
         ) : songs.length === 0 ? (
           <EmptyState
             icon={<MusicIcon className="size-10" />}
-            title="No songs yet"
-            description={
-              canTranscribe.data
-                ? "A song is an audio file plus a MIDI file containing its drum track. Only have the audio? Generate a chart from it — good, not perfect."
-                : "A song is an audio file plus a MIDI file containing its drum track. Import a pair to start training."
-            }
+            title="Drop a song here"
+            description="A Clone Hero song folder works best: nothing to set up. A recording plus a MIDI of it works too, and the app lines them up for you."
             action={
-              <div className="flex gap-2">
-                <Button variant="accent" onClick={() => importMutation.mutate()}>
-                  <PlusIcon className="size-4" />
-                  Import Song
-                </Button>
-                {canTranscribe.data && (
-                  <Button
-                    onClick={() => transcribeMutation.mutate()}
-                    disabled={transcribeMutation.isPending}
-                  >
-                    <WandSparklesIcon className="size-4" />
-                    {transcribeMutation.isPending
-                      ? (transcribeStage ?? "Working…")
-                      : "Audio only…"}
-                  </Button>
-                )}
-              </div>
+              <Button variant="accent" onClick={() => void pick()} disabled={busy}>
+                <PlusIcon className="size-4" />
+                Add songs
+              </Button>
             }
           />
         ) : (
@@ -288,6 +209,12 @@ export function LibraryView() {
         )}
       </main>
 
+      {dragDepth > 0 && !busy && (
+        <div className="pointer-events-none absolute inset-2 z-40 flex items-center justify-center rounded-xl border-2 border-dashed border-drum-hihat bg-surface/85 text-sm font-medium">
+          Drop song folders, or audio and MIDI files together
+        </div>
+      )}
+
       <ConfirmDialog
         open={pendingDelete !== null}
         title={`Delete “${pendingDelete?.name}”?`}
@@ -299,6 +226,75 @@ export function LibraryView() {
           setPendingDelete(null);
         }}
       />
+    </div>
+  );
+}
+
+/** Best first, so the top line is the one worth acting on. */
+function WhatToGiveIt() {
+  return (
+    <div className="space-y-2.5">
+      <p>
+        <span className="font-medium text-text-primary">1. A Clone Hero song</span> (its folder, or
+        a .sng file). Someone already placed every hit against that exact recording. Nothing to do.
+      </p>
+      <p>
+        <span className="font-medium text-text-primary">2. The recording and a MIDI of it.</span>{" "}
+        Add both together and the app lines them up. A MIDI of the whole band beats a drums-only
+        one: the chords show which bar is which. A drum stem, if you have one, helps too.
+      </p>
+      <p>
+        <span className="font-medium text-text-primary">3. Only the recording.</span> The app can
+        guess the drum part. Expect missing hits and wrong cymbals; good for practice, not for
+        scores.
+      </p>
+      <p className="text-text-muted/80">
+        Sheet music and Guitar Pro files work once exported as MIDI.
+      </p>
+    </div>
+  );
+}
+
+/** A recording nobody has charted. The one point where the player has to decide. */
+function NeedsChart({
+  plan,
+  busy,
+  canGenerate,
+  onAddMidi,
+  onGenerate,
+  onDismiss,
+}: {
+  plan: ImportPlan;
+  busy: boolean;
+  canGenerate: boolean;
+  onAddMidi: () => void;
+  onGenerate: () => void;
+  onDismiss: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-3 border-b border-border-subtle bg-surface-raised px-4 py-3">
+      <div className="min-w-60 flex-1">
+        <div className="text-sm font-medium">“{plan.name}” has no drum chart yet</div>
+        <p className="mt-0.5 text-xs text-text-muted">
+          {canGenerate
+            ? "Add a MIDI of it for real notes, or have the app guess them from the audio."
+            : "Add a MIDI of it. Guessing one from the audio needs the setup in scripts/transcribe/README.md."}
+        </p>
+      </div>
+      <div className="flex shrink-0 gap-2">
+        <Button variant="accent" onClick={onAddMidi} disabled={busy}>
+          Add a MIDI…
+        </Button>
+        {canGenerate && (
+          <Button onClick={onGenerate} disabled={busy}>
+            <WandSparklesIcon className="size-4" />
+            Guess from audio
+          </Button>
+        )}
+        <Button variant="ghost" onClick={onDismiss} disabled={busy}>
+          Not now
+        </Button>
+      </div>
     </div>
   );
 }
@@ -318,7 +314,16 @@ function SongRow({
   onSync: () => void;
   onDelete: () => void;
 }) {
-  const synced = song.alignment.source !== "none";
+  const { source, check } = song.alignment;
+  const syncProblem =
+    source === "none"
+      ? {
+          label: "Not synced",
+          why: "The chart hasn't been lined up with the audio yet, so notes may not match what you hear.",
+        }
+      : check && !check.trusted
+        ? { label: "Check sync", why: check.reason ?? "The app isn't sure this is lined up right." }
+        : null;
 
   return (
     <li className="flex items-center gap-3 px-4 py-3 transition hover:bg-surface-hover">
@@ -341,14 +346,11 @@ function SongRow({
               Generated
             </Badge>
           )}
-          {!synced && (
+          {syncProblem && (
             // Clickable: a warning the player can't act on is just nagging.
             <button onClick={onSync} className="titlebar-no-drag">
-              <Badge
-                color="#f97316"
-                title="The chart hasn't been lined up with the audio yet, so notes may not match what you hear. Click to sync."
-              >
-                Not synced
+              <Badge color="#f97316" title={`${syncProblem.why} Click to fix.`}>
+                {syncProblem.label}
               </Badge>
             </button>
           )}
@@ -356,6 +358,7 @@ function SongRow({
         <div className="mt-0.5 flex flex-wrap items-center gap-3 text-xs text-text-muted tabular-nums">
           <span>{formatDuration(song.duration)}</span>
           <span>{song.noteCount} notes</span>
+          {song.chartSource === "package" && <span>Charted for this recording</span>}
           {best ? (
             <button onClick={onResults} className="hover:text-text-primary hover:underline">
               Best {best.score.toLocaleString()} ({best.accuracy.toFixed(1)}%)

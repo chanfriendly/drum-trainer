@@ -3,11 +3,12 @@
  *
  * Songs live under `<userData>/songs/<id>/`:
  *   - the imported audio file (original extension preserved)
- *   - `song.json`    — metadata + parsed chart (source of truth for notes)
- *   - `results.json` — performance history (owned by results-service)
+ *   - `song.json`       — metadata + parsed chart (source of truth for notes)
+ *   - `sync-hints.json` — the MIDI's other instruments, read only by auto-sync
+ *   - `results.json`    — performance history (owned by results-service)
  *
- * The MIDI file is the ONLY source of chart notes; nothing is ever inferred
- * from audio. See CLAUDE.md → Critical rules.
+ * A chart FILE is the only source of notes; nothing is ever inferred from audio
+ * here. See CLAUDE.md → Critical rules.
  */
 
 import * as fs from "node:fs/promises";
@@ -16,14 +17,27 @@ import * as path from "node:path";
 import { app } from "electron";
 
 import type {
+  ChartNote,
+  ImportResult,
   ImportSongInput,
   SongAlignment,
   SongMeta,
   SongWithChart,
+  SyncHints,
 } from "../../shared/types.js";
 import { NO_ALIGNMENT } from "../../shared/types.js";
 import { logger } from "../logger.js";
-import { chartShape, difficultyFor, looksHarmonic, notesPerSecond, parseChart } from "./chart.js";
+import {
+  chartShape,
+  difficultyFor,
+  looksCollapsed,
+  looksHarmonic,
+  notesPerSecond,
+  parseChart,
+} from "./chart.js";
+import { hasGameDrums, parseGameChart, parseIni } from "./game-chart.js";
+import { isGameAudio } from "./intake.js";
+import { parseSng } from "./sng.js";
 
 /**
  * `app.getPath` is SYNCHRONOUS in Electron — the Glaze sources awaited it, and
@@ -43,28 +57,61 @@ function generateId(): string {
   return `song_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-/** Import a song from an audio file + a MIDI file (both already on disk). */
-export async function importSong(input: ImportSongInput): Promise<SongMeta> {
-  const audioPath = input.audioPath?.trim();
-  const midiPath = input.midiPath?.trim();
-  if (!audioPath || !midiPath) {
-    throw new Error("Import requires both an audio file and a MIDI file.");
+interface ParsedSource {
+  chart: ChartNote[];
+  duration: number;
+  bpm: number | null;
+  title: string | null;
+  hints: SyncHints;
+  warnings: string[];
+  /** Audio that came INSIDE the chart file (a .sng). */
+  audio: { name: string; data: Uint8Array }[];
+}
+
+/** Read any chart file we accept. Throws messages written for the player. */
+async function parseSource(chartPath: string): Promise<ParsedSource> {
+  const file = path.basename(chartPath);
+  const data = new Uint8Array(await fs.readFile(chartPath));
+  const kind = path.extname(chartPath).toLowerCase();
+
+  const fromGame = (
+    bytes: Uint8Array,
+    format: "chart" | "mid",
+    ini: Record<string, string>,
+    audio: ParsedSource["audio"] = [],
+  ): ParsedSource => {
+    const { delaysMs, ...game } = parseGameChart(bytes, format, ini);
+    return { ...game, hints: { pitched: [], delaysMs }, audio };
+  };
+
+  if (kind === ".sng") {
+    const { metadata, files } = parseSng(data);
+    const chart = files.find((f) => /^notes\.(chart|mid)$/i.test(f.name));
+    if (!chart) throw new Error(`"${file}" has no chart inside it.`);
+    const named = files.filter((f) => isGameAudio(f.name));
+    const audio = named.length > 0 ? named : files.filter((f) => /\.(ogg|opus|mp3|wav)$/i.test(f.name));
+    if (audio.length === 0) throw new Error(`"${file}" has no audio inside it.`);
+    return fromGame(chart.data, /chart$/i.test(chart.name) ? "chart" : "mid", metadata, audio);
   }
 
-  // Parse BEFORE copying anything: a bad MIDI file should fail the import
-  // without leaving a half-written song directory behind.
+  // A game chart is recognised by its contents: Rock Band-style .mid files use
+  // note numbers that mean something else entirely to a normal MIDI reader.
+  const format = kind === ".chart" ? "chart" : "mid";
+  if (format === "chart" || hasGameDrums(data, "mid")) {
+    const iniText = await fs
+      .readFile(path.join(path.dirname(chartPath), "song.ini"), "utf-8")
+      .catch(() => "");
+    return fromGame(data, format, parseIni(iniText));
+  }
+
   let parsed: ReturnType<typeof parseChart>;
   try {
-    const buffer = await fs.readFile(midiPath);
-    parsed = parseChart(new Uint8Array(buffer));
+    parsed = parseChart(data);
   } catch (error) {
     logger.warn("library", "MIDI parse failed", error);
-    throw new Error(
-      `Could not read "${path.basename(midiPath)}" as a MIDI file. Pick a valid .mid or .midi file.`,
-    );
+    throw new Error(`Could not read "${file}" as a MIDI file. Pick a valid .mid or .midi file.`);
   }
-
-  const { chart, duration, bpm, usedPercussionTracks } = parsed;
+  const { chart, duration, bpm, usedPercussionTracks, pitched } = parsed;
   if (chart.length === 0) {
     throw new Error("No drum notes found in that MIDI file. Pick one that contains a drum track.");
   }
@@ -75,36 +122,74 @@ export async function importSong(input: ImportSongInput): Promise<SongMeta> {
   const shape = chartShape(chart);
   if (looksHarmonic(shape, usedPercussionTracks)) {
     logger.warn("library", "Rejected harmonic MIDI as a drum chart", {
-      midiPath: path.basename(midiPath),
+      midiPath: file,
       chordRatio: shape.chordRatio,
       medianGapSec: shape.medianGapSec,
     });
     throw new Error(
-      `"${path.basename(midiPath)}" looks like a chord or melody track, not a drum chart. ` +
+      `"${file}" looks like a chord or melody track, not a drum chart. ` +
         `${Math.round(shape.chordRatio * 100)}% of its notes are struck in chords, ` +
         `about ${shape.medianGapSec.toFixed(1)}s apart, and it has no drum (percussion) track.\n\n` +
         `Audio-to-MIDI services export chords, bass and vocals — not drums. ` +
         `Look for a MIDI with a real drum track, or export one from a drum score.`,
     );
   }
+  const hints = { pitched, delaysMs: [] };
+  return { chart, duration, bpm, title: null, hints, warnings: [], audio: [] };
+}
 
-  // Fail before writing if the audio is unreadable.
-  try {
-    await fs.access(audioPath);
-  } catch {
-    throw new Error(`Could not read the audio file "${path.basename(audioPath)}".`);
+/** Import a song from files already on disk (or, for a .sng, inside one). */
+export async function importSong(input: ImportSongInput): Promise<ImportResult> {
+  // Parse BEFORE copying anything: a bad chart should fail the import without
+  // leaving a half-written song directory behind.
+  const source = await parseSource(input.chartPath);
+  const { chart, duration, bpm, hints, warnings } = source;
+  if (chart.length === 0) throw new Error("That chart has no drum notes in it.");
+  if (input.chartSource === "transcribed" && looksCollapsed(chart)) {
+    warnings.push(
+      "The app couldn't make out this song's drums: it heard nearly everything as toms. " +
+        "Don't practise this chart. Look for a MIDI of the song instead.",
+    );
   }
+
+  const sources: ((dest: string) => Promise<void>)[] = [];
+  const extensions: string[] = [];
+  for (const { name, data } of source.audio) {
+    sources.push((dest) => fs.writeFile(dest, data));
+    extensions.push(path.extname(name));
+  }
+  if (sources.length === 0) {
+    for (const p of input.audioPaths) {
+      // Fail before writing if the audio is unreadable.
+      await fs.access(p).catch(() => {
+        throw new Error(`Could not read the audio file "${path.basename(p)}".`);
+      });
+      sources.push((dest) => fs.copyFile(p, dest));
+      extensions.push(path.extname(p) || ".mp3");
+    }
+  }
+  if (sources.length === 0) throw new Error("Import needs the song's audio as well as a chart.");
 
   const id = generateId();
   const dir = getSongDir(id);
   await fs.mkdir(dir, { recursive: true });
 
   try {
-    const audioExt = path.extname(audioPath) || ".mp3";
-    const audioFile = `audio${audioExt}`;
-    await fs.copyFile(audioPath, path.join(dir, audioFile));
+    const stems = sources.length > 1;
+    const files = extensions.map((e, i) => `${stems ? `stem-${i + 1}` : "audio"}${e.toLowerCase()}`);
+    await Promise.all(sources.map((write, i) => write(path.join(dir, files[i]))));
 
-    const name = input.name?.trim() || path.basename(audioPath, path.extname(audioPath));
+    // Until the renderer mixes them, stand in with the biggest: silence is small.
+    let audioFile = files[0];
+    if (stems) {
+      const sizes = await Promise.all(files.map(async (f) => (await fs.stat(path.join(dir, f))).size));
+      audioFile = files[sizes.indexOf(Math.max(...sizes))];
+    }
+
+    const name =
+      input.name?.trim() ||
+      source.title ||
+      path.basename(input.chartPath, path.extname(input.chartPath));
 
     const meta: SongMeta = {
       id,
@@ -116,12 +201,13 @@ export async function importSong(input: ImportSongInput): Promise<SongMeta> {
       createdAt: Date.now(),
       bpm,
       // Import cannot estimate alignment: the audio decoder lives in the
-      // renderer (Web Audio). The renderer runs the estimate and calls
+      // renderer (Web Audio). The renderer syncs straight after import and calls
       // songs:setAlignment. Until then `source: "none"` marks it unaligned, and
       // gameplay should say so rather than silently judging a drifting chart.
       alignment: NO_ALIGNMENT,
       analysisAudioFile: null,
-      chartSource: input.chartSource ?? "midi",
+      chartSource: input.chartSource,
+      pendingStems: stems ? files : null,
     };
 
     // Copy the analysis stem in the same breath as the audio, so a transcribed
@@ -141,14 +227,17 @@ export async function importSong(input: ImportSongInput): Promise<SongMeta> {
 
     const full: SongWithChart = { ...meta, chart };
     await fs.writeFile(path.join(dir, "song.json"), JSON.stringify(full), "utf-8");
+    await fs.writeFile(path.join(dir, HINTS_FILE), JSON.stringify(hints), "utf-8");
 
     logger.info("library", "Imported song", {
       id,
       name,
+      chartSource: meta.chartSource,
       noteCount: chart.length,
       difficulty: meta.difficulty,
+      stems: files.length,
     });
-    return meta;
+    return { song: meta, warnings };
   } catch (error) {
     // Never leave a partial song directory — it would show up in the library as
     // an entry that cannot be played or deleted cleanly.
@@ -156,6 +245,38 @@ export async function importSong(input: ImportSongInput): Promise<SongMeta> {
     logger.error("library", "Import failed, rolled back", error);
     throw error;
   }
+}
+
+/** Kept out of song.json: a full band is thousands of notes the list never needs. */
+const HINTS_FILE = "sync-hints.json";
+
+/** Songs imported before hints were kept simply have none. */
+export async function getSyncHints(id: string): Promise<SyncHints> {
+  try {
+    const raw = await fs.readFile(path.join(getSongDir(id), HINTS_FILE), "utf-8");
+    return JSON.parse(raw) as SyncHints;
+  } catch {
+    return { pitched: [], delaysMs: [] };
+  }
+}
+
+/** The file the renderer uploads a finished mix to, over song-audio://. */
+export const MIX_FILE = "audio.wav";
+
+/** The renderer has mixed the stems: play that from now on, and drop the pieces. */
+export async function adoptMix(id: string): Promise<SongMeta> {
+  const song = await readSong(id);
+  if (!song) throw new Error(`Song not found: ${id}`);
+  const dir = getSongDir(id);
+  const mix = await fs.stat(path.join(dir, MIX_FILE)).catch(() => null);
+  if (!mix || mix.size < 1000) throw new Error("The mixed audio didn't arrive.");
+
+  const updated: SongWithChart = { ...song, audioFile: MIX_FILE, pendingStems: null };
+  await fs.writeFile(path.join(dir, "song.json"), JSON.stringify(updated), "utf-8");
+  for (const stem of song.pendingStems ?? []) await fs.rm(path.join(dir, stem), { force: true });
+
+  const { chart: _chart, ...meta } = updated;
+  return meta;
 }
 
 async function readSong(id: string): Promise<SongWithChart | null> {
@@ -171,6 +292,7 @@ async function readSong(id: string): Promise<SongWithChart | null> {
       analysisAudioFile: song.analysisAudioFile ?? null,
       // Everything imported before this field existed came from a real MIDI.
       chartSource: song.chartSource ?? "midi",
+      pendingStems: song.pendingStems ?? null,
     };
   } catch {
     return null;
@@ -193,6 +315,11 @@ export async function setAlignment(id: string, alignment: SongAlignment): Promis
   if (alignment.tempoScale < 0.5 || alignment.tempoScale > 2) {
     throw new Error(`Implausible tempoScale: ${alignment.tempoScale}`);
   }
+  // Time running backwards would put notes on screen in the wrong order.
+  const anchors = alignment.warp?.anchors ?? [];
+  if (anchors.some(([c, a], i) => i > 0 && (c <= anchors[i - 1][0] || a <= anchors[i - 1][1]))) {
+    throw new Error("Alignment anchors must move forward in time.");
+  }
 
   const updated: SongWithChart = { ...song, alignment };
   await fs.writeFile(path.join(getSongDir(id), "song.json"), JSON.stringify(updated), "utf-8");
@@ -203,6 +330,9 @@ export async function setAlignment(id: string, alignment: SongAlignment): Promis
     tempoScale: alignment.tempoScale,
     source: alignment.source,
     confidence: alignment.confidence,
+    anchors: anchors.length,
+    skipped: alignment.warp?.skip.length ?? 0,
+    trusted: alignment.check?.trusted,
   });
 
   const { chart: _chart, ...meta } = updated;

@@ -1,17 +1,12 @@
 /**
- * Sync — line a song's chart up with its audio.
+ * Sync — for the songs automatic sync wasn't sure about.
  *
- * WHY THIS SCREEN EXISTS AT ALL. A MIDI transcription and a commercial
- * recording share no master, so the chart both starts at the wrong place and
- * drifts (the first real pair drifts ~600ms, enough to auto-Miss ~64% of the
- * song). See SongAlignment in shared/types.ts.
+ * Every import is lined up by itself (lib/prepare-song.ts), so most songs never
+ * need this screen. It exists because a groove can look the same a bar later, and
+ * then only an ear can tell: the preview is the verdict, the nudges are the fix.
  *
- * WHY IT ISN'T JUST A BUTTON. Auto-alignment cannot pick the right BAR — a
- * groove looks identical shifted a bar, so the correlator has no way to choose.
- * Only a human ear can. So the estimate is a starting point, the preview is the
- * verdict, and the ±1 bar nudge is the fix. Confidence means "locked onto the
- * groove", NOT "found the right bar" — the UI has to say so, or a high number
- * will be read as "it's correct".
+ * Saving here means "I've listened and it's right", which outranks any automatic
+ * check, so the saved alignment carries none.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -19,18 +14,29 @@ import { useNavigate, useParams } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeftIcon, FileAudioIcon, PlayIcon, SquareIcon, WandSparklesIcon } from "lucide-react";
 
-import type { SongWithChart } from "../../shared/types.js";
+import type { SongAlignment, SongWithChart } from "../../shared/types.js";
 import { Button, Spinner, useToast } from "../components/ui.js";
 import {
   analyzeAlignment,
+  chartTimeToAudioTime,
   describeShift,
+  isSkipped,
   onsetEnvelope,
-  type AlignmentAnalysis,
+  shiftAlignment,
+  type AlignmentCandidate,
 } from "../lib/alignment.js";
 import { AlignmentPreview, loadAnalysisPcm } from "../lib/audio.js";
+import { ensureMixed, findAlignment } from "../lib/prepare-song.js";
 
 /** Beat-carrying notes — what the preview clicks on. Hats would be a blur. */
 const BEAT_NOTES = new Set([35, 36, 38, 40]);
+const PREVIEW_SEC = 12;
+/** A chart can be right at the start and wrong by the end, so offer all three. */
+const LISTEN_AT: [string, number][] = [
+  ["Start", 0],
+  ["Middle", 0.5],
+  ["End", 0.95],
+];
 
 export function SyncView() {
   const { songId } = useParams({ from: "/sync/$songId" });
@@ -86,25 +92,25 @@ function SyncEditor({
   onDone: () => void;
   toast: { success: (m: string) => void; error: (m: string) => void };
 }) {
-  const [offsetMs, setOffsetMs] = useState(song.alignment.offsetMs);
-  const [tempoScale, setTempoScale] = useState(song.alignment.tempoScale);
-  const [confidence, setConfidence] = useState(song.alignment.confidence);
-  const [analysis, setAnalysis] = useState<AlignmentAnalysis | null>(null);
-  const [chosen, setChosen] = useState(0);
+  const [alignment, setAlignment] = useState<SongAlignment>(song.alignment);
+  // Other placements to try by ear, offered only when the app isn't sure.
+  const [others, setOthers] = useState<AlignmentCandidate[]>([]);
   const [analyzing, setAnalyzing] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [saving, setSaving] = useState(false);
-  // Tracked separately, because they mean different things when saved:
-  // `estimated` = the machine had a go; `nudged` = a human overrode it.
-  const [estimated, setEstimated] = useState(false);
   const [nudged, setNudged] = useState(false);
   const [settingStem, setSettingStem] = useState(false);
   const queryClient = useQueryClient();
+  const { tempoScale, check } = alignment;
 
   const preview = useRef(new AlignmentPreview());
+  const previewEnd = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => {
     const p = preview.current;
-    return () => p.stop(); // never leave audio playing behind a route change
+    return () => {
+      clearTimeout(previewEnd.current);
+      p.stop(); // never leave audio playing behind a route change
+    };
   }, []);
 
   const beatTimes = useMemo(
@@ -116,40 +122,44 @@ function SyncEditor({
   // Without a tempo we can't size one, so fall back to a beat-ish 500ms and say so.
   //
   // × tempoScale is load-bearing, not a rounding detail. song.bpm is the MIDI's
-  // tempo, so a bar is that many CHART seconds — but `offsetMs` shifts the chart
+  // tempo, so a bar is that many CHART seconds — but a nudge moves the chart
   // along the AUDIO, where the same bar is shorter by the tempo ratio. Measured
   // on Red: 4 beat-nudges unscaled land 34ms from the correct offset and no
   // combination of buttons reaches it; scaled, they land within 3ms.
   const barSeconds = (song.bpm ? (4 * 60) / song.bpm : 0.5) * tempoScale;
-  const lastNote = song.chart.length > 0 ? song.chart[song.chart.length - 1].time : 0;
-  const driftMs = lastNote * (1 - tempoScale) * 1000;
 
   const runAutoAlign = useCallback(async () => {
     setAnalyzing(true);
+    setOthers([]);
     try {
-      const pcm = await loadAnalysisPcm(song);
-      const env = onsetEnvelope(pcm);
-      const result = analyzeAlignment(env, song.chart, { bpm: song.bpm });
-      const best = result.candidates[0];
-
-      setAnalysis(result);
-      setChosen(0);
-      setOffsetMs(best.offsetMs);
-      setTempoScale(best.tempoScale);
-      setConfidence(best.f1);
-      setEstimated(true);
-
-      toast.success(
-        result.confident
-          ? "One option fits clearly better — check it by ear, then save."
-          : "Several options fit almost equally well. Preview each and pick the one that lands on the drums.",
-      );
+      const ready = await ensureMixed(song);
+      // The preview plays `song.audioFile`, which mixing has just replaced.
+      if (ready !== song) await queryClient.invalidateQueries({ queryKey: ["song", song.id] });
+      const found = await findAlignment(ready);
+      if (!found) {
+        toast.error("There's too little drumming in this chart to line it up automatically.");
+        return;
+      }
+      setAlignment(found);
+      setNudged(false);
+      if (!found.check?.trusted) {
+        const env = onsetEnvelope(await loadAnalysisPcm(ready));
+        setOthers(analyzeAlignment(env, song.chart, { bpm: song.bpm }).candidates.slice(0, 4));
+      }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
     } finally {
       setAnalyzing(false);
     }
-  }, [song, toast]);
+  }, [queryClient, song, toast]);
+
+  // Nobody opens this screen on an unsynced song for any other reason.
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current || song.alignment.source !== "none") return;
+    started.current = true;
+    void runAutoAlign();
+  }, [runAutoAlign, song.alignment.source]);
 
   // Attach (or remove) an isolated drum stem for the estimator to analyse.
   // Invalidate rather than track locally: the song prop re-renders with the
@@ -166,8 +176,8 @@ function SyncEditor({
       await queryClient.invalidateQueries({ queryKey: ["song", song.id] });
       toast.success(
         pick
-          ? "Stem attached. Run Auto-align again — it will analyse the stem now."
-          : "Stem removed. Auto-align will analyse the full recording.",
+          ? "Stem attached. Press “Line it up” again and it will listen to the stem."
+          : "Stem removed. It will listen to the full recording.",
       );
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
@@ -176,46 +186,32 @@ function SyncEditor({
     }
   };
 
-  const pickCandidate = (index: number) => {
-    const c = analysis?.candidates[index];
-    if (!c) return;
-    setChosen(index);
-    setOffsetMs(c.offsetMs);
-    setTempoScale(c.tempoScale);
-    setConfidence(c.f1);
-    // Choosing from the ranked list is still the machine's answer, not a human
-    // override — only a manual nudge counts as "manual".
-    setEstimated(true);
-  };
-
-  const togglePreview = async () => {
+  /** @param where How far through the song to listen, 0–1. */
+  const togglePreview = async (where: number) => {
+    clearTimeout(previewEnd.current);
     if (playing) {
       preview.current.stop();
       setPlaying(false);
       return;
     }
     try {
-      // Start a little before the first CLICKED note — not the first charted
-      // note. Those differ: the clicks are kicks and snares, but chart[0] is
-      // whatever comes first, often a hat in a count-in. On the first real song
-      // that gap was 7.6s, so the preview played most of its 12s in silence and
-      // read as "the click is broken".
-      const firstClick = beatTimes.length > 0 ? beatTimes[0] : (song.chart[0]?.time ?? 0);
-      const firstAudioTime = firstClick * tempoScale + offsetMs / 1000;
-      const from = Math.max(0, firstAudioTime - 1);
-      setPlaying(true);
-      const clicks = await preview.current.play(
-        song,
-        beatTimes,
-        { offsetMs, tempoScale },
-        from,
-        12,
+      // Start a little before a CLICKED note — not the first charted note. Those
+      // differ: the clicks are kicks and snares, but chart[0] is whatever comes
+      // first, often a hat in a count-in. On the first real song that gap was
+      // 7.6s, so the preview played most of its 12s in silence and read as "the
+      // click is broken".
+      const playable = beatTimes.filter(
+        (t) => !isSkipped(alignment.warp, t) && chartTimeToAudioTime(t, alignment) >= 0,
       );
+      const click = playable[Math.floor(where * Math.max(0, playable.length - 1))];
+      const from = Math.max(0, chartTimeToAudioTime(click ?? 0, alignment) - 1);
+      setPlaying(true);
+      const clicks = await preview.current.play(song, beatTimes, alignment, from, PREVIEW_SEC);
       if (clicks === 0) {
         // Silence with no explanation is indistinguishable from a broken click.
         toast.error("No kick or snare falls in the previewed window — nothing to click on.");
       }
-      setTimeout(() => setPlaying(false), 12_000);
+      previewEnd.current = setTimeout(() => setPlaying(false), PREVIEW_SEC * 1000);
     } catch (error) {
       setPlaying(false);
       toast.error(error instanceof Error ? error.message : String(error));
@@ -225,15 +221,17 @@ function SyncEditor({
   const save = async () => {
     setSaving(true);
     try {
+      const { check: _heard, ...accepted } = alignment;
       await window.drumTrainer.songs.setAlignment(song.id, {
-        offsetMs,
-        tempoScale,
-        // "manual" ONLY if a human actually moved it — that is the signal that
-        // someone chose the bar, which the estimator cannot do. Saving straight
-        // after auto-align is "auto": the machine's guess, accepted as-is.
-        source: nudged ? "manual" : estimated ? "auto" : song.alignment.source,
-        confidence,
+        ...accepted,
+        // "manual" ONLY if a human actually moved it.
+        source: nudged ? "manual" : alignment.source === "none" ? "manual" : alignment.source,
       });
+      await Promise.all(
+        [["songs"], ["song", song.id]].map((queryKey) =>
+          queryClient.invalidateQueries({ queryKey }),
+        ),
+      );
       toast.success(`Synced “${song.name}”`);
       onDone();
     } catch (error) {
@@ -244,49 +242,62 @@ function SyncEditor({
   };
 
   const nudge = (deltaMs: number) => {
-    setOffsetMs((o) => o + deltaMs);
+    setAlignment((a) => shiftAlignment(a, deltaMs));
     setNudged(true);
   };
+
+  const skippedSec = (alignment.warp?.skip ?? []).reduce((s, [a, b]) => s + (b - a), 0);
+  const startsAt = chartTimeToAudioTime(song.chart[0]?.time ?? 0, alignment);
 
   return (
     <Chrome title={`Sync — ${song.name}`}>
       <div className="mx-auto max-w-2xl space-y-6 p-6">
-        <p className="text-sm text-text-muted">
-          A MIDI chart and a recording rarely share a clock: the chart can start in the wrong place
-          and drift as the song plays. Line them up here once, and gameplay judges against the right
-          times.
-        </p>
-
         <section className="rounded-xl border border-border-subtle bg-surface-raised p-5">
           <div className="flex items-center justify-between gap-4">
             <div>
-              <div className="text-sm font-medium">Estimate automatically</div>
+              <div className="text-sm font-medium">Line it up automatically</div>
               <p className="mt-1 text-xs text-text-muted">
-                Matches the chart against the audio&apos;s drum hits.
+                Follows the recording&apos;s tempo and skips bars it doesn&apos;t have.
               </p>
             </div>
             <Button variant="accent" onClick={() => void runAutoAlign()} disabled={analyzing}>
               <WandSparklesIcon className="size-4" />
-              {analyzing ? "Analysing…" : "Auto-align"}
+              {analyzing ? "Listening…" : "Line it up"}
             </Button>
           </div>
 
-          {/* Guitar, bass and vocals all produce onsets; on a full mix the
-              estimator locks onto all of them. An isolated drum stem gives it
-              only drums to match — measured 4.7× the lock strength on the same
-              song. Playback is untouched: the stem feeds analysis only. */}
+          {check && !analyzing && (
+            <p role="status" className="mt-4 rounded-lg bg-surface p-3 text-xs">
+              <span
+                className={
+                  check.trusted ? "font-medium text-drum-tom" : "font-medium text-drum-crash"
+                }
+              >
+                {check.trusted ? "This fits." : "Not sure about this one."}
+              </span>{" "}
+              <span className="text-text-muted">
+                {check.trusted
+                  ? `${Math.round(check.hitRate * 100)}% of kicks and snares land on a hit; ` +
+                    `by luck it would be ${Math.round(check.chanceRate * 100)}%.`
+                  : `${check.reason} Listen below, then save it if it sounds right.`}
+              </span>
+            </p>
+          )}
+
+          {/* On a full mix, guitar, bass and vocals all look like hits. A drum stem
+              gives it only drums to match, which makes it far more often sure.
+              Playback is untouched: the stem is only listened to for sync. */}
           <div className="mt-4 flex items-center justify-between gap-4 rounded-lg bg-surface p-3">
             <div className="flex min-w-0 items-center gap-2 text-xs">
               <FileAudioIcon className="size-4 shrink-0 text-text-muted" />
               {song.analysisAudioFile ? (
                 <span className="truncate">
-                  Analysing a <span className="font-medium text-drum-tom">drum stem</span>
-                  <span className="text-text-muted"> — locks on much better than the full mix</span>
+                  Listening to a <span className="font-medium text-drum-tom">drum stem</span>
                 </span>
               ) : (
                 <span className="text-text-muted">
-                  Analysing the full recording. Got an isolated drum stem (Fadr, Demucs)? Attaching
-                  it gives the estimator only drums to lock onto.
+                  Listening to the full recording. A drum stem (from Logic, Fadr or Demucs) makes
+                  it easier to be sure.
                 </span>
               )}
             </div>
@@ -302,35 +313,25 @@ function SyncEditor({
             </div>
           </div>
 
-          {analysis && (
-            <div className="mt-4 space-y-3">
-              <div className="rounded-lg bg-surface p-3 text-xs">
-                {analysis.confident ? (
-                  <p>
-                    <span className="font-medium text-drum-tom">One clear winner.</span>{" "}
-                    <span className="text-text-muted">
-                      It fits better than the alternatives below — still worth one preview.
-                    </span>
-                  </p>
-                ) : (
-                  <p>
-                    <span className="font-medium text-drum-crash">Too close to call.</span>{" "}
-                    <span className="text-text-muted">
-                      These fit almost equally well, because every bar of a groove looks alike.
-                      Preview them and pick the one whose clicks land on the drums — your ear can
-                      settle this and the maths can&apos;t.
-                    </span>
-                  </p>
-                )}
-              </div>
-
-              <div className="space-y-1">
-                {analysis.candidates.slice(0, 4).map((c, i) => (
+          {others.length > 0 && (
+            <div className="mt-4 space-y-1">
+              <div className="pb-1 text-xs text-text-muted">Or try one of these, by ear:</div>
+              {others.map((c) => {
+                const chosen =
+                  !alignment.warp &&
+                  alignment.offsetMs === c.offsetMs &&
+                  alignment.tempoScale === c.tempoScale;
+                return (
                   <button
                     key={c.beatsFromSeed}
-                    onClick={() => pickCandidate(i)}
+                    aria-pressed={chosen}
+                    onClick={() => {
+                      const { offsetMs, tempoScale, f1 } = c;
+                      setAlignment({ offsetMs, tempoScale, source: "auto", confidence: f1 });
+                      setNudged(false);
+                    }}
                     className={`titlebar-no-drag flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-xs transition ${
-                      i === chosen
+                      chosen
                         ? "bg-drum-hihat/15 outline outline-1 outline-drum-hihat"
                         : "bg-surface hover:bg-surface-hover"
                     }`}
@@ -341,38 +342,18 @@ function SyncEditor({
                     <span className="w-20 shrink-0 font-mono text-text-muted">
                       {(c.offsetMs / 1000).toFixed(3)}s
                     </span>
-                    {/* Fit bar: the comparison is the point, so show it visually
-                        rather than making anyone read four decimals. */}
                     <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-border-subtle">
                       <span
-                        className="block h-full rounded-full"
-                        style={{
-                          width: `${c.f1 * 100}%`,
-                          backgroundColor: i === 0 ? "#facc15" : "#8b8b9a",
-                        }}
+                        className="block h-full rounded-full bg-text-muted"
+                        style={{ width: `${c.f1 * 100}%` }}
                       />
                     </span>
                     <span className="w-10 shrink-0 text-right font-mono text-text-muted">
                       {(c.f1 * 100).toFixed(0)}%
                     </span>
                   </button>
-                ))}
-              </div>
-
-              {analysis.breathes && (
-                <div className="rounded-lg border border-drum-crash/40 bg-drum-crash/10 p-3 text-xs">
-                  <span className="font-medium text-drum-crash">
-                    This recording doesn&apos;t hold one tempo.
-                  </span>{" "}
-                  <span className="text-text-muted">
-                    Even at its best fit, parts of the song drift about{" "}
-                    {analysis.residualMs.toFixed(0)}ms away — more than a Perfect window. Expect the
-                    middle of the song to judge as Early/Late even when you play it right. Fixing it
-                    properly means conforming the MIDI to the recording&apos;s real tempo in a DAW
-                    (Logic&apos;s Smart Tempo) and re-importing.
-                  </span>
-                </div>
-              )}
+                );
+              })}
             </div>
           )}
         </section>
@@ -380,14 +361,23 @@ function SyncEditor({
         <section className="rounded-xl border border-border-subtle bg-surface-raised p-5">
           <div className="text-sm font-medium">Check it by ear</div>
           <p className="mt-1 text-xs text-text-muted">
-            Plays 12s with a click on every kick and snare in the chart. If the clicks sit on the
-            drums, it&apos;s aligned. If they&apos;re consistently between them, nudge by a bar.
+            Plays {PREVIEW_SEC}s with a click on every kick and snare in the chart. The clicks should
+            sit on the drums at the start, the middle and the end.
           </p>
           <div className="mt-4 flex flex-wrap items-center gap-2">
-            <Button onClick={() => void togglePreview()}>
-              {playing ? <SquareIcon className="size-4" /> : <PlayIcon className="size-4" />}
-              {playing ? "Stop" : "Preview"}
-            </Button>
+            {playing ? (
+              <Button onClick={() => void togglePreview(0)}>
+                <SquareIcon className="size-4" />
+                Stop
+              </Button>
+            ) : (
+              LISTEN_AT.map(([label, where]) => (
+                <Button key={label} onClick={() => void togglePreview(where)} disabled={analyzing}>
+                  <PlayIcon className="size-4" />
+                  {label}
+                </Button>
+              ))
+            )}
             <div className="mx-2 h-6 w-px bg-border-subtle" />
             <Button onClick={() => nudge(-barSeconds * 1000)}>
               −1 {song.bpm ? "bar" : "½s"}
@@ -413,44 +403,33 @@ function SyncEditor({
         </section>
 
         <section className="rounded-xl border border-border-subtle bg-surface-raised p-5">
-          <div className="text-sm font-medium">Values</div>
+          <div className="text-sm font-medium">Details</div>
           <dl className="mt-3 grid grid-cols-2 gap-4 text-sm">
             <div>
-              <dt className="text-xs text-text-muted">Offset</dt>
-              <dd className="font-mono tabular-nums">{(offsetMs / 1000).toFixed(3)}s</dd>
+              <dt className="text-xs text-text-muted">First note at</dt>
+              <dd className="font-mono tabular-nums">{startsAt.toFixed(3)}s</dd>
             </div>
             <div>
-              <dt className="text-xs text-text-muted">Tempo scale</dt>
+              <dt className="text-xs text-text-muted">Tempo</dt>
               <dd className="font-mono tabular-nums">
-                {(tempoScale * 100).toFixed(3)}%
-                {song.bpm && (
-                  <span className="ml-2 text-xs text-text-muted">
-                    {(song.bpm * tempoScale).toFixed(2)} bpm vs {song.bpm.toFixed(2)} charted
-                  </span>
-                )}
+                {song.bpm
+                  ? `${(song.bpm / tempoScale).toFixed(1)} bpm (charted at ${song.bpm.toFixed(1)})`
+                  : `${(100 / tempoScale).toFixed(1)}% of the chart's`}
               </dd>
             </div>
-            <div className="col-span-2">
-              <dt className="text-xs text-text-muted">Drift across the song</dt>
-              <dd className="font-mono tabular-nums">
-                {driftMs.toFixed(0)}ms
-                <span
-                  className="ml-2 font-sans text-xs"
-                  style={{ color: Math.abs(driftMs) > 100 ? "#f97316" : "#8b8b9a" }}
-                >
-                  {Math.abs(driftMs) > 100
-                    ? "the chart's tempo differs from the recording — without this correction the end of the song would auto-Miss"
-                    : "tempo matches the recording"}
-                </span>
-              </dd>
-            </div>
+            {skippedSec > 0 && (
+              <div className="col-span-2">
+                <dt className="text-xs text-text-muted">Left out</dt>
+                <dd>{skippedSec.toFixed(1)}s of the chart isn&apos;t in this recording.</dd>
+              </div>
+            )}
           </dl>
         </section>
 
         <div className="flex justify-end gap-2 pb-6">
           <Button onClick={onDone}>Cancel</Button>
-          <Button variant="accent" onClick={() => void save()} disabled={saving}>
-            {saving ? "Saving…" : "Save alignment"}
+          <Button variant="accent" onClick={() => void save()} disabled={saving || analyzing}>
+            {saving ? "Saving…" : "Sounds right, save"}
           </Button>
         </div>
       </div>

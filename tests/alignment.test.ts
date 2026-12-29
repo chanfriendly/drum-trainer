@@ -39,7 +39,6 @@ import {
   frameForTime,
   onsetEnvelope,
   timeOfFrame,
-  toMono,
 } from "../src/renderer/lib/alignment.js";
 
 /** Deterministic PRNG — tests must not flake on random audio. */
@@ -142,18 +141,6 @@ describe("onsetEnvelope", () => {
 
   it("returns empty for audio shorter than one frame", () => {
     expect(onsetEnvelope(new Float32Array(100)).strength.length).toBe(0);
-  });
-});
-
-describe("toMono", () => {
-  it("passes a single channel through untouched", () => {
-    const ch = Float32Array.from([1, 2, 3]);
-    expect(toMono([ch])).toBe(ch);
-  });
-
-  it("averages channels", () => {
-    const out = toMono([Float32Array.from([1, 0]), Float32Array.from([0, 1])]);
-    expect(Array.from(out)).toEqual([0.5, 0.5]);
   });
 });
 

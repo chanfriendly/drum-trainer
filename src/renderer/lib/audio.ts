@@ -8,22 +8,22 @@
  * The bytes come over `song-audio://`, never IPC — see CLAUDE.md → Architecture.
  */
 
-import type { SongMeta } from "../../shared/types.js";
-import { ANALYSIS_SAMPLE_RATE, toMono } from "./alignment.js";
+import type { SongAlignment, SongMeta } from "../../shared/types.js";
+import { ANALYSIS_SAMPLE_RATE, chartTimeToAudioTime, isSkipped } from "./alignment.js";
 
-export function songAudioUrl(song: SongMeta): string {
-  const params = new URLSearchParams({ id: song.id, file: song.audioFile });
+export function songAudioUrl(song: SongMeta, file = song.audioFile): string {
+  const params = new URLSearchParams({ id: song.id, file });
   return `song-audio://audio?${params.toString()}`;
 }
 
-/** Decoded playback audio, keyed by song id — gameplay and preview reuse it. */
-const decodeCache = new Map<string, AudioBuffer>();
+/**
+ * The last song decoded for playback, so repeated previews don't decode again.
+ * Only ever one: a decoded song is ~90MB, and adding a folder decodes them all.
+ */
+let lastDecoded: { url: string; buffer: AudioBuffer } | null = null;
 
-/** Decode a song-audio:// file at its native rate. */
-async function decodeUrl(url: string, label: string, cacheKey?: string): Promise<AudioBuffer> {
-  const cached = cacheKey ? decodeCache.get(cacheKey) : undefined;
-  if (cached) return cached;
-
+/** Decode a song-audio:// file at the hardware's rate. */
+async function decodeUrl(url: string, label: string): Promise<AudioBuffer> {
   const response = await fetch(url);
   if (!response.ok) {
     throw new Error(`Could not load audio (HTTP ${response.status}). The file may be missing.`);
@@ -34,65 +34,123 @@ async function decodeUrl(url: string, label: string, cacheKey?: string): Promise
   // analysis resamples separately below and preview wants full quality.
   const ctx = new AudioContext();
   try {
-    return await new Promise<AudioBuffer>((resolve, reject) => {
-      // Callback form: Safari/WebKit historically lacked the promise form, and
-      // this decodes whatever the platform supports (mp3/m4a/flac/wav).
-      ctx.decodeAudioData(
-        bytes,
-        (buffer) => {
-          if (cacheKey) decodeCache.set(cacheKey, buffer);
-          resolve(buffer);
-        },
-        (err) =>
-          reject(
-            new Error(
-              `Could not decode "${label}". The file may be corrupt or in an unsupported format. (${err?.message ?? "unknown"})`,
-            ),
-          ),
-      );
-    });
+    return await ctx.decodeAudioData(bytes);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "unknown";
+    throw new Error(
+      `Could not decode "${label}". The file may be corrupt or in an unsupported format. (${detail})`,
+    );
   } finally {
     void ctx.close();
   }
 }
 
 export async function decodeSongAudio(song: SongMeta): Promise<AudioBuffer> {
-  return decodeUrl(songAudioUrl(song), song.audioFile, song.id);
+  const url = songAudioUrl(song);
+  if (lastDecoded?.url !== url) {
+    lastDecoded = null; // let the old one go before holding two
+    lastDecoded = { url, buffer: await decodeUrl(url, song.audioFile) };
+  }
+  return lastDecoded.buffer;
 }
 
 /**
- * Decode whatever Sync should ANALYSE: the attached drum stem when the song has
- * one, otherwise the playback audio. Deliberately uncached — replacing the stem
- * reuses the same file name, so a cache keyed on anything stable would serve
- * the old stem, and analysis runs once per Auto-align click anyway.
- */
-async function decodeAnalysisAudio(song: SongMeta): Promise<AudioBuffer> {
-  if (!song.analysisAudioFile) return decodeSongAudio(song);
-  const params = new URLSearchParams({ id: song.id, file: song.analysisAudioFile });
-  return decodeUrl(`song-audio://audio?${params.toString()}`, song.analysisAudioFile);
-}
-
-/**
- * Mono PCM at ANALYSIS_SAMPLE_RATE, for the onset envelope. Reads the analysis
- * stem when one is attached (see decodeAnalysisAudio), else the playback audio.
+ * One of a song's files as mono PCM at ANALYSIS_SAMPLE_RATE, for sync to read.
  *
  * Resampling goes through an OfflineAudioContext rather than naive decimation:
  * dropping samples aliases high frequencies down into the spectrum, and the
  * onset detector reads exactly those bands (cymbals, snare rattle). Aliased
  * garbage there would degrade the estimate in a way that's hard to attribute.
  */
-export async function loadAnalysisPcm(song: SongMeta): Promise<Float32Array> {
-  const buffer = await decodeAnalysisAudio(song);
-
-  const frames = Math.ceil((buffer.duration * ANALYSIS_SAMPLE_RATE) / 1);
+export async function loadMono(song: SongMeta, file: string): Promise<Float32Array> {
+  const buffer = await decodeUrl(songAudioUrl(song, file), file);
+  const frames = Math.ceil(buffer.duration * ANALYSIS_SAMPLE_RATE);
   const offline = new OfflineAudioContext(1, frames, ANALYSIS_SAMPLE_RATE);
   const source = offline.createBufferSource();
   source.buffer = buffer;
   source.connect(offline.destination);
   source.start();
+  return (await offline.startRendering()).getChannelData(0);
+}
 
-  const rendered = await offline.startRendering();
-  return toMono([rendered.getChannelData(0)]);
+/** What Sync should analyse: the attached drum stem if there is one, else the mix. */
+export function loadAnalysisPcm(song: SongMeta): Promise<Float32Array> {
+  return loadMono(song, song.analysisAudioFile ?? song.audioFile);
+}
+
+/**
+ * Add a song's instrument tracks back together, as the game would play them.
+ *
+ * One at a time, keeping only the running total: ten decoded stems at once is
+ * close to a gigabyte.
+ */
+export async function mixStems(song: SongMeta): Promise<Blob> {
+  let left = new Float32Array(0);
+  let right = new Float32Array(0);
+  let rate = 0;
+  for (const file of song.pendingStems ?? []) {
+    const buffer = await decodeUrl(songAudioUrl(song, file), file);
+    rate = buffer.sampleRate; // the hardware's, so the same for every stem
+    if (buffer.length > left.length) {
+      left = extend(left, buffer.length);
+      right = extend(right, buffer.length);
+    }
+    const l = buffer.getChannelData(0);
+    const r = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : l;
+    for (let i = 0; i < l.length; i++) {
+      left[i] += l[i];
+      right[i] += r[i];
+    }
+  }
+  return encodeWav(left, right, rate);
+}
+
+function extend(x: Float32Array, length: number): Float32Array<ArrayBuffer> {
+  const out = new Float32Array(length);
+  out.set(x);
+  return out;
+}
+
+/** 16-bit stereo WAV, turned down only if the sum would clip. */
+export function encodeWav(left: Float32Array, right: Float32Array, rate: number): Blob {
+  let peak = 1;
+  for (let i = 0; i < left.length; i++) {
+    peak = Math.max(peak, Math.abs(left[i]), Math.abs(right[i]));
+  }
+  const gain = 32767 / peak;
+  const samples = new Int16Array(left.length * 2);
+  for (let i = 0; i < left.length; i++) {
+    samples[2 * i] = Math.round(left[i] * gain);
+    samples[2 * i + 1] = Math.round(right[i] * gain);
+  }
+
+  const header = new DataView(new ArrayBuffer(44));
+  const tag = (at: number, s: string): void => {
+    for (let i = 0; i < 4; i++) header.setUint8(at + i, s.charCodeAt(i));
+  };
+  tag(0, "RIFF");
+  header.setUint32(4, 36 + samples.byteLength, true);
+  tag(8, "WAVE");
+  tag(12, "fmt ");
+  header.setUint32(16, 16, true);
+  header.setUint16(20, 1, true); // PCM
+  header.setUint16(22, 2, true); // channels
+  header.setUint32(24, rate, true);
+  header.setUint32(28, rate * 4, true); // bytes per second
+  header.setUint16(32, 4, true); // bytes per frame
+  header.setUint16(34, 16, true); // bits per sample
+  tag(36, "data");
+  header.setUint32(40, samples.byteLength, true);
+  return new Blob([header, samples]);
+}
+
+/**
+ * Hand the mix to main to save. A POST with no content type is a "simple"
+ * request, which keeps Chromium from sending an OPTIONS preflight first.
+ */
+export async function uploadMix(song: SongMeta, wav: Blob): Promise<void> {
+  const response = await fetch(songAudioUrl(song, "audio.wav"), { method: "POST", body: wav });
+  if (!response.ok) throw new Error(`Could not save the mixed audio. (${await response.text()})`);
 }
 
 /**
@@ -125,7 +183,7 @@ export class AlignmentPreview {
   async play(
     song: SongMeta,
     noteTimes: number[],
-    alignment: { offsetMs: number; tempoScale: number },
+    alignment: SongAlignment,
     fromSeconds: number,
     durationSeconds: number,
   ): Promise<number> {
@@ -150,7 +208,8 @@ export class AlignmentPreview {
 
     let scheduled = 0;
     for (const chartTime of noteTimes) {
-      const audioTime = chartTime * alignment.tempoScale + alignment.offsetMs / 1000;
+      if (isSkipped(alignment.warp, chartTime)) continue;
+      const audioTime = chartTimeToAudioTime(chartTime, alignment);
       if (audioTime < fromSeconds || audioTime > fromSeconds + durationSeconds) continue;
       this.scheduleClick(ctx, startAt + (audioTime - fromSeconds));
       scheduled++;

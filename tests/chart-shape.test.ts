@@ -14,7 +14,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ChartNote } from "../src/shared/types.js";
-import { chartShape, looksHarmonic } from "../src/main/services/chart.js";
+import { chartShape, looksCollapsed, looksHarmonic } from "../src/main/services/chart.js";
 
 /** A chord export: N notes struck together, every `gap` seconds. */
 function chordFile(events: number, gap: number, notesPerChord = 3): ChartNote[] {
@@ -97,5 +97,26 @@ describe("looksHarmonic", () => {
   it("accepts a fast chord-ish file (gap too short to be chord changes)", () => {
     // Guard against over-rejection: triads 0.2s apart are not a chord chart.
     expect(looksHarmonic(chartShape(chordFile(60, 0.2)), false)).toBe(false);
+  });
+});
+
+describe("looksCollapsed", () => {
+  /** `counts` notes of each GM number, spread over a song. */
+  const mixOf = (counts: Record<number, number>): ChartNote[] =>
+    Object.entries(counts).flatMap(([note, n]) =>
+      Array.from({ length: n }, (_, i) => ({ time: i * 0.3, midiNote: +note, velocity: 100 })),
+    );
+
+  it("catches the real collapse (Hounds of Love: 67% toms, no hats or cymbals)", () => {
+    expect(looksCollapsed(mixOf({ 47: 670, 35: 200, 38: 130 }))).toBe(true);
+  });
+
+  it("leaves a normal groove and a genuinely tom-heavy part alone", () => {
+    expect(looksCollapsed(mixOf({ 35: 300, 38: 250, 42: 600, 47: 40, 49: 20 }))).toBe(false);
+    expect(looksCollapsed(mixOf({ 47: 600, 35: 200, 49: 100 }))).toBe(false);
+  });
+
+  it("does not judge a handful of notes", () => {
+    expect(looksCollapsed(mixOf({ 47: 20 }))).toBe(false);
   });
 });

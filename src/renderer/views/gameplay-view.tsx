@@ -34,8 +34,8 @@ import type {
 import { Button, useToast } from "../components/ui.js";
 import { DRUM_COLORS, DRUM_COLORS_DIM, DRUM_LABELS, DRUM_TYPES } from "../lib/drums.js";
 import { drawDrumIcon } from "../lib/drum-icons.js";
-import { chartTimeToAudioTime } from "../lib/alignment.js";
 import { songAudioUrl } from "../lib/audio.js";
+import { buildPlayNotes, type PlayNote } from "../lib/play-notes.js";
 import { loadSettings } from "../lib/settings.js";
 
 const JUDGMENT_COLORS: Record<Judgment, string> = {
@@ -59,10 +59,7 @@ const JUDGMENT_SCORE: Record<Judgment, number> = {
 const LOOKAHEAD_SEC = 2.0;
 const HIT_LINE_FRAC = 0.82;
 
-interface NoteState {
-  /** Time in AUDIO seconds — alignment already applied. */
-  audioTime: number;
-  drumType: DrumType;
+interface NoteState extends PlayNote {
   judged: boolean;
   judgment: Judgment | null;
 }
@@ -183,22 +180,14 @@ function GameplayCanvas({ song }: { song: SongWithChart }) {
   const laneFlashRef = useRef<Partial<Record<DrumType, { judgment: Judgment; expireAt: number }>>>({});
   const floatsRef = useRef<{ drumType: DrumType; judgment: Judgment; born: number }[]>([]);
 
-  /**
-   * Notes in AUDIO time, sorted. Unmapped notes are DROPPED here, not scored as
-   * misses — an unmapped note means the app doesn't know this kit, and the
-   * player shouldn't be punished for that. They're excluded from totals too.
-   */
+  /** Notes in AUDIO time, sorted. What's left out, and why: see play-notes.ts. */
   const notesRef = useRef<NoteState[]>([]);
   const totalNotes = useMemo(() => {
-    notesRef.current = song.chart
-      .filter((n) => n.midiNote in midiMapping)
-      .map((n) => ({
-        audioTime: chartTimeToAudioTime(n.time, song.alignment),
-        drumType: midiMapping[n.midiNote],
-        judged: false,
-        judgment: null as Judgment | null,
-      }))
-      .sort((a, b) => a.audioTime - b.audioTime);
+    notesRef.current = buildPlayNotes(song.chart, midiMapping, song.alignment).map((n) => ({
+      ...n,
+      judged: false,
+      judgment: null,
+    }));
     return notesRef.current.length;
   }, [song.chart, song.alignment, midiMapping]);
 
@@ -215,8 +204,10 @@ function GameplayCanvas({ song }: { song: SongWithChart }) {
       toast.error(
         `“${song.name}” hasn't been synced, so the chart may not line up with the audio. Judging will look wrong — sync it from the Library first.`,
       );
+    } else if (song.alignment.check && !song.alignment.check.trusted) {
+      toast.error(`“${song.name}” may not be lined up right. ${song.alignment.check.reason ?? ""}`);
     }
-  }, [song.alignment.source, song.name, toast]);
+  }, [song.alignment, song.name, toast]);
 
   // ── MIDI device ─────────────────────────────────────────────────────
   useEffect(() => {
