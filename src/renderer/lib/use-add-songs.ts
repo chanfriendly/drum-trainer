@@ -82,6 +82,8 @@ export function useAddSongs(onChanged: () => void) {
               analysisAudioPath: plan.drumStemPath ?? undefined,
             });
             done.push(song);
+            // It may have been waiting for exactly this chart.
+            setChartless((old) => old.filter((p) => p.audioPaths[0] !== plan.audioPaths[0]));
             for (const w of warnings) problems.push(`“${song.name}”: ${w}`);
           } catch (error) {
             problems.push(`“${plan.name}”: ${messageOf(error)}`);
