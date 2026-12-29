@@ -1,7 +1,7 @@
 # Progress
 
 > Read this before doing anything else. Update it before you stop.
-> Last updated: 2026-07-19
+> Last updated: 2026-12-29
 
 ## Current status
 
@@ -14,7 +14,8 @@ done: the user played a song through with their e-kit and it worked.
   MIDI in the repo or its history — re-verified before this push.
 - All five spec'd screens exist, plus **Sync**, which the spec did not anticipate
   but the problem demanded. No placeholders.
-- 93 tests. Type-clean. Packages to an installable `.dmg` with an icon.
+- Type-clean, all tests pass. The July build was packaged as a `.dmg` with an icon.
+  **The December work has not been built or launched on macOS yet.**
 - Measured end-to-end MIDI jitter: **±4ms**, comfortably inside the ±25ms Perfect
   window. The plumbing is precise enough to judge drumming.
 
@@ -22,41 +23,35 @@ done: the user played a song through with their e-kit and it worked.
 it.** See `scripts/eval/README.md` for the measurements and
 `scripts/transcribe/README.md` for the pipeline.
 
-### The workflow, end to end (as of 2026-07-19: functioning, and in-app)
+### The workflow, end to end (2026-12-29)
 
-**Have a MIDI?** Library → Import Song (audio + `.mid`) → Sync → play.
+**Library → Add songs** (or drop files). `intake.ts` sorts the files into the best
+kind it can:
 
-**Only have audio?** Library → **"Audio only…"** does the whole thing:
+| kind | files | what happens |
+| --- | --- | --- |
+| `package` | game folder or `.sng` | checked in place at offset 0 |
+| `midi` | audio + any drum MIDI, optional drum stem | `autoSync` fits a bending map |
+| `audio` | audio alone, optional drum stem | waits for "Guess from audio", then checked in place |
 
-```
-song audio →  demucs isolates the drums
-           →  ADTOF transcribes the MIX (not the stem — measured)
-           →  notes gated by the stem, crash threshold 0.55
-           →  imports, attaches the stem as Sync's analysis audio
-           →  lands on Sync, marked chartSource:"transcribed"
-```
+Every song ends with a verdict: no badge, **Check sync**, or **Not synced**. Sync is
+now only for the last two.
 
-~1 minute a song. Needs the Python toolchain (`scripts/transcribe/README.md`);
-without it `songs:canTranscribe` returns false and the button is absent.
-The CLI equivalent is `scripts/transcribe/chart_from_audio.py`.
+**Verified** by driving the real built app on Linux: a game folder with separate
+instruments (100% of notes on real hits), a dropped `.sng`, MP3 + full-band MIDI with
+extra bars, FLAC + drums-only MIDI at another tempo, a wrong-song pair (badged), audio
+alone, the Sync screen, gameplay drawing, and a song saved by the old version.
 
-Every step has been exercised on real songs. What still varies is **chart
-quality**, not the plumbing: ADTOF nails some songs and collapses on others.
-Alignment, which was the broken link, now lands within 8ms of established truth
-on all three known-truth pairs.
-
-**Generated songs are marked** `chartSource: "transcribed"` and badged
-**Generated** in the library. CLAUDE.md critical rule 2 draws the line: charting
-from audio *implicitly* (as a fallback for a missing MIDI) is still forbidden;
-doing it because the player asked, and saying so, is not.
+**Not verified:** anything on macOS; a real kit; a real record with a downloaded MIDI;
+the drum model itself (only its wrapper, with a stand-in).
 
 ### Read this before touching timing or imports
 
 Three findings cost real debugging time and are easy to re-derive the hard way:
 
 1. **A chart and a recording rarely share a clock.** The spec's single global
-   offset is wrong for real file pairs. Per-song `alignment` (offset + tempo
-   scale) exists for this; `settings.latencyOffsetMs` is HARDWARE lag and is a
+   offset is wrong for real file pairs. Per-song `alignment` (a bending map)
+   exists for this; `settings.latencyOffsetMs` is HARDWARE lag and is a
    different thing. Never merge them.
 2. **Audio-to-MIDI services export chords, not drums.** Fadr and friends
    transcribe *pitch*, so their `.mid` files contain chords/bass/vocals and no
@@ -242,43 +237,25 @@ practice-groove kit is pleasant to drum against.
       alignment — and both the offset and the ADTOF transcription read that
       same stem, so a shared error would have looked like agreement.
 
+- [x] 2026-12-29 — **Add songs in one step** (game songs, stems, folders, drag and
+      drop), automatic sync with a verdict, simultaneous same-lane notes collapsed,
+      `npm run eval:songs`. Measurements in `scripts/eval/README.md`.
 
 ## What's next
 
 Prioritised. The top item is the real project now.
 
-1. **Drive "Audio only…" by hand once, then play the result.** The flow is
-   verified through IPC but the native file-picker step is not, and no generated
-   chart has been played on a kit. Pick a song you have only audio for; expect
-   ~1 minute. Then judge the hi-hats — see below.
-2. **Play the v2 charts and judge the hi-hats.** `~/Downloads/adtof-charts/`
-   now holds `(drums, v2 gated)` files — mix-transcribed, stem-gated, crash
-   threshold 0.55. These fix the two things heard on the first mix chart:
-   phantom kicks in the intro (first note 11.4s → 43.1s on drop dead) and
-   over-triggered crashes (89 → 47). Import **drop dead v2** with the full-mix
-   FLAC as audio, attach the drum stem in Sync, play. Remaining question is
-   unchanged: are the hi-hats "sparse but fair" or "broken"? Do not judge on
-   Hounds of Love — still 67% toms, a known-bad case.
-3. **Build a reusable multi-song accuracy harness.** Accuracy is no longer
-   unmeasured — 2026-07-19 measured **~44% mean F1 across ten human-charted
-   songs** (range 9–78%; Red's 70% was optimistic — see CHANGELOG and
-   `scripts/eval/README.md`). But that measurement was done in throwaway
-   scratch, and it took four attempts because of two confounds now documented
-   in the eval README: the reference JSON must carry `bpm`, and alignment for
-   scoring must use the MIX (demucs stems carry a ~23ms offset). The durable
-   task is a committed harness that, given a folder of `{mp3, human.mid}` pairs,
-   runs the pipeline and reports per-song + mean F1 using the RENDERER aligner
-   (not `transcribe_eval --auto-align`, which is the old pre-fix aligner and
-   gives alignment-luck-dominated numbers). The method that reproduced the Red
-   control: renderer `analyzeAlignment` on the mix → best bar/beat candidate →
-   Hungarian F1 note-vs-note. Do NOT re-tune thresholds on the current ten —
-   that overfits one level up.
-4. **Collapse simultaneous same-lane notes in gameplay.** Mapping Red's
-   tambourine to hi-hat creates 29 timestamps carrying two notes in one lane,
-   and a lane can only be struck once at an instant — so one of each pair is a
-   guaranteed miss. ~1% of that song, but it is a general case (any two chart
-   notes that map to the same lane at the same time) and gameplay does not
-   handle it. Cheap: dedupe by (lane, time) when building the judge list.
+1. **Try it on the Mac with real songs.** `npm install && npm run dev`, then add the ten
+   recordings that have human MIDIs. Every one should be unbadged and sound right at
+   Start, Middle and End. This is the first test on real records: write down any that
+   is badged but right, or unbadged but wrong.
+2. **Re-score generated charts on the same ten**: `npm run eval:songs -- <folder>`. The
+   old 44% is not trustworthy (`scripts/eval/README.md`). Only then decide whether the
+   drum model is worth replacing.
+3. **Try the PyTorch port of the drum model** (`xavriley/adtof-pytorch`). It would drop
+   TensorFlow and exposes per-note confidence, which a per-song quality grade needs.
+   It has no licence file, so don't copy it into this repo. Not run yet.
+4. **Practise from a game song** and judge whether the lanes feel right on the kit.
 5. **README screenshots.** Deferred deliberately — the library contained junk
    chord-file songs that would have been baked into the images. It is clean now,
    so this is unblocked. Capture with `screencapture -x` (silent, full-res, no
@@ -290,12 +267,7 @@ Prioritised. The top item is the real project now.
 
 ## What's blocked
 
-- **Playable songs.** Unblocked mechanically (the app generates a chart from
-  audio in ~1 min), but chart QUALITY is song-dependent and often mediocre:
-  measured **~44% mean F1 across ten human-charted songs, range 9–78%**
-  (2026-07-19). Some songs come out well, others near-useless, and there is no
-  reliable way to know which without listening. So the library grows easily but
-  not every generated chart is worth keeping. Hand-made charts remain better.
+- **Generated chart quality** is unknown until item 2 above is done.
 - **Judgment "feel"** needs the kit and the user's ears; no test can establish
   it. Largely unblocked now that the kit works, and the Sync preview's clicks
   are now confirmed audible (2026-07-19).

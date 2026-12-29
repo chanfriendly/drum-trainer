@@ -13,47 +13,42 @@ your kit over CoreMIDI, and scores your timing in real time.
 | | |
 | --- | --- |
 | **An electronic kit** | Connected over USB. Nothing else — no Logic, no DAW, no extra drivers. |
-| **A song's audio** | `.mp3`, `.m4a`, `.wav`, `.aac`, `.ogg`, or `.flac` |
-| **That song's drum chart** | A `.mid` file |
+| **A song** | See the next section. |
 
-**A song is an audio file + a MIDI file.** The MIDI is the only source of notes —
-the app never guesses a chart from audio, because a guessed chart makes every
-score meaningless. ([We measured how bad guessing is](scripts/eval/README.md):
-even on clean isolated drums the best free-standing attempt gets ~51% of notes
-right, and on a real record it invents hundreds of cymbals that aren't there.)
+### What to give it
 
-**Where the MIDI comes from is up to you:**
+Best first. The first two need no work from you; the third is a compromise.
 
-- a `.mid` file you already have or found online,
-- **digital sheet music exported to MIDI** — MuseScore, Guitar Pro (`.gp5`/`.gpx`),
-  Sibelius, and MusicXML all export MIDI directly. This is often the easiest
-  route, because tabs exist for songs with no standalone `.mid`. Export, then
-  import the MIDI. There's nothing special to do in the app.
-- **or let the app generate one from the recording.** With the toolchain
-  installed (below), the Library grows an **"Audio only…"** button: pick a
-  song's audio and it isolates the drums, transcribes them, imports the result
-  and drops you on the Sync screen. About a minute a song. Those songs are
-  badged **Generated** everywhere they appear, because they are a good guess and
-  not a real chart — roughly **72% of notes right**, kick and snare around 90%,
-  hi-hats and cymbals weaker, and some songs come out unusable. See
-  [Known issues](#known-issues) and
-  [`scripts/transcribe/`](scripts/transcribe/README.md).
+| You have | What happens | How good |
+| --- | --- | --- |
+| **A Clone Hero / YARG song**: its folder, or a `.sng` file | Imported as is | Exact. A person placed every hit against that recording. |
+| **The recording + a MIDI of the song** | The app lines them up, following tempo drift and skipping bars the recording doesn't have | As good as the MIDI |
+| **Only the recording** | The app guesses the drum part, if you ask it to | Practice material, not a record |
 
-  The one-time setup, in the repo (it is ~2GB of model tooling, far too large to
-  ship inside the app, so the app locates it rather than bundling it):
+Things that make the second row more reliable:
 
-  ```bash
-  /opt/homebrew/bin/python3.11 -m venv .venv-adt
-  .venv-adt/bin/pip install "git+https://github.com/MZehren/ADTOF" tf_keras demucs
-  ```
+- **A MIDI of the whole band**, not just the drums. The chords tell one bar from
+  the next; drums alone often look the same a bar later.
+- **A drum stem** (Logic's Stem Splitter, Fadr, Demucs). Add it along with the
+  other files and the app listens to it for syncing. You still hear the real song.
+- **The same version of the song.** A MIDI of the album version won't fit a live one.
 
-  Without it, the button simply isn't there and nothing else changes.
+Sheet music and Guitar Pro files work once exported as MIDI (MuseScore, Guitar
+Pro and Sibelius all do this). Scanned or paper music doesn't. Neither do MIDI
+files made by audio-to-MIDI services: those contain chords, not drums, and the app
+rejects them.
 
-Scanned or paper sheet music won't work — reading it needs optical music
-recognition, which is weakest exactly on drum notation.
+**Guessing a chart from audio** needs a one-time setup, about 2GB of model
+tooling, run in this repo:
 
-A hand-made chart beats a transcribed one every time. The script exists because
-free drum MIDI is scarce, not because it is as good.
+```bash
+/opt/homebrew/bin/python3.11 -m venv .venv-adt
+.venv-adt/bin/pip install "git+https://github.com/MZehren/ADTOF" tf_keras demucs
+```
+
+It takes about a minute a song. The result is badged **Generated** everywhere,
+because some notes will be missing or on the wrong drum. See
+[Known issues](#known-issues).
 
 ### First run
 
@@ -92,49 +87,32 @@ This measures you as much as your gear (everyone taps slightly early against a
 metronome), which is the point: it's calibrating *your* playing, not the kit's
 spec sheet. Redo it if someone else sits down.
 
-### 3. Import a song
+### 3. Add songs
 
-**Library → Import Song** → pick the audio, then the MIDI.
+**Library → Add songs**, or drop files onto the window. Add a song's audio and MIDI
+together. You can add several songs, or a folder of them, in one go.
 
-### 4. Sync it — don't skip this
+The app sorts out what each file is, lines the chart up with the recording, and
+checks its own answer. Then one of these is true:
 
-A song imports as **"Not synced"**. Click it.
+- **No badge.** It's ready to play.
+- **Check sync.** The app isn't sure. Hover for the reason, click to fix it.
+- **Not synced.** Lining up failed. Click to try again.
 
-**Why this exists:** your MIDI and your recording almost never share a clock.
-A MIDI transcription is a rigid grid; a real recording drifts. On our test pair,
-the MIDI is a flat 110.000 bpm while the record sags to ~109.68 — the chart walks
-**600ms** out of sync by the end, enough that **64% of the song would auto-miss**
-no matter how well you play. Sync fixes both the starting point and the drift.
+### 4. Only if it says "Check sync"
 
-**Got an isolated drum stem?** (Fadr, Demucs, or a stems download.) Attach it
-with **Use a drum stem…** before Auto-align. The estimator then has only drums
-to match against instead of the whole band — measured on a real song, it locked
-**4.7× more strongly** and found an offset half a second better. Playback still
-uses the real audio; the stem is only ever analysed.
+1. Press **Start**, **Middle** and **End**. Each plays 12 seconds with a click on
+   every charted kick and snare. The clicks should sit on the drums in all three.
+2. If they do, press **Sounds right, save**.
+3. If not, try the other positions listed, nudge by a beat or bar, or attach a drum
+   stem and press **Line it up** again.
 
-1. **Auto-align.** It analyses the audio and shows a **ranked list of candidate
-   alignments** — the estimate plus the beat- and bar-shifted alternatives, each
-   with a fit score. It tells you which case you're in:
-   - **"One clear winner"** — the top option fits clearly better. Still preview it.
-   - **"Too close to call"** — several fit almost equally well. This is the
-     honest answer, not a failure; your ear decides.
-2. **Preview** — plays 12s with a click on every charted kick and snare.
-   - Clicks land *on* the drums → aligned. Save.
-   - Clicks sit consistently *between* them → pick a different candidate from the
-     list (or nudge ±1 bar / ±10ms) and preview again.
-3. **Save alignment.**
+If nothing fits, the MIDI is probably for another version of the song. No amount of
+nudging fixes that; find a different MIDI.
 
-**Why you're asked at all.** Auto-align places the chart to within a few
-milliseconds — far better than an ear. What it *cannot* do is tell which **beat**
-of a repeating groove is the right one, because every bar looks alike to it. So
-the milliseconds are the machine's job and the beat is yours, and that's the only
-question the preview is really asking. A high fit score means "found the groove",
-not "found the right beat".
-
-**If it warns the recording "doesn't hold one tempo",** that song breathes —
-parts of it drift further than a Perfect window even at the best fit. Expect the
-middle to judge Early/Late. Fixing it properly means conforming the MIDI to the
-recording in a DAW (Logic's Smart Tempo) and re-importing.
+**Songs added before December 2026** were lined up by an older method that was often
+wrong. Open Sync on them and press **Line it up**, or delete and add them again.
+Adding again is better for a full-band MIDI, because the app then keeps its chords.
 
 ### 5. Play
 
@@ -146,8 +124,8 @@ cross it. Results save automatically.
 | Symptom | Likely cause |
 | --- | --- |
 | Everything reads Early or Late, consistently | Latency offset. Re-calibrate, or nudge it in Settings. |
-| Notes don't match what you hear at all | The song isn't synced, or is synced a bar off. |
-| Fine at first, drifts off later | Tempo mismatch — re-run Sync; auto-align sets the tempo scale, and warns if the recording won't hold one. |
+| Notes don't match what you hear at all | Synced to the wrong bar, or the MIDI is for another version. Open Sync. |
+| Fine at first, drifts off later | Synced by the old method. Open Sync and press **Line it up**. |
 | A pad does nothing | Unmapped. Settings → Input monitor → Learn. |
 | Everything misses regardless | No MIDI device selected, or the wrong one. |
 
@@ -188,19 +166,16 @@ depends on the song.
   grounds that deleting most of a song is worse than a few phantom notes. You
   will see a warning when that happens.
 
-### Alignment
+### Syncing
 
-- **Auto-align cannot pick the bar, by design.** Every bar of a groove looks
-  alike to it, so it reports "too close to call" and asks you. That is the
-  honest answer, not a failure.
-- **Your ear can't settle it either, on dense material.** Measured: at an offset
-  a full beat wrong, **87% of preview clicks still land on a real drum**. If the
-  candidates sound equally good, they may genuinely be indistinguishable by ear —
-  prefer a song section with a distinctive fill.
-- **Songs that don't hold one tempo.** The correction is a straight line
-  (offset + tempo scale), so a recording that breathes will drift within the
-  song even at the best fit. The app warns when it detects this. The real fix is
-  conforming the MIDI in a DAW.
+- **Tested on real drumming, not yet on real records.** The numbers in
+  [`scripts/eval/README.md`](scripts/eval/README.md) come from recorded drummers with
+  a synthesized band. Downloaded MIDIs of commercial songs will be messier.
+- **"No badge" is not a guarantee.** In those tests about 1 wrong-song pairing in 14
+  still passed the check.
+- **Your ear can't always settle it.** At an offset a full beat wrong, 87% of preview
+  clicks still landed on a real drum in one song. If two positions sound equally
+  good, listen to a fill.
 
 ### Playing
 
@@ -209,9 +184,6 @@ depends on the song.
   you don't have. Real example: a chart with **670 tambourine notes**, which
   replaced the hi-hat pattern in every chorus. Settings lists unmapped notes
   found in your library so you can assign them to a lane.
-- **Two notes mapped to one lane at the same instant can only be hit once**, so
-  one of them always misses. Rare, but it happens after mapping an extra
-  instrument onto an existing lane.
 - **No ride/crash distinction on many charts**, following from the cymbal limit
   above.
 
@@ -231,7 +203,7 @@ depends on the song.
 ```bash
 npm install
 npm run dev          # run it
-npm run test         # 93 tests — the pure logic (alignment, judging, calibration)
+npm run test         # the pure logic (sync, imports, judging, calibration)
 npm run type-check
 npm run dist:mac     # unsigned .dmg into release/
 ```

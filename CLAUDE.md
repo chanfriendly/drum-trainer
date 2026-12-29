@@ -5,8 +5,8 @@ It plays a song's audio while scrolling that song's MIDI drum chart down six
 vertical lanes, listens to a real e-kit over CoreMIDI, and scores hit timing in
 real time.
 
-**What it is not:** it does not generate charts from audio (the MIDI file is the
-only source of notes), it has no light mode, and it is not a general MIDI editor
+**What it is not:** it does not chart from audio unless the player asks (critical
+rule 2), it has no light mode, and it is not a general MIDI editor
 or a DAW. It is a single-user, local-only practice tool.
 
 Deeper context: `PROGRESS.md` (current state — read first), `CHANGELOG.md`
@@ -22,6 +22,7 @@ npm run type-check       # tsc --noEmit across main, preload, renderer
 npm run test             # vitest (pure functions only — see Principles)
 npm run test:fixtures    # decode test audio to PCM (needs ffmpeg; test-only)
 npm run test:transcribe  # end-to-end pipeline tripwire (needs .venv-adt; ~30s)
+npm run eval:songs -- D  # score generated charts against human ones in folder D
 npm run build            # type-check + compile main/preload/renderer to out/
 npm run dist:mac         # build + package an unsigned .dmg into release/
 ```
@@ -49,8 +50,8 @@ Every session, in this order:
 
 1. **Read `PROGRESS.md` first.** It is the current-state document. Everything
    else in this file is stable background; PROGRESS.md is what changed.
-2. **Run `npm run type-check` and `npm run test`.** 93 tests cover the pure
-   logic — alignment, judging, calibration, chart shape — which is genuinely
+2. **Run `npm run type-check` and `npm run test`.** The tests cover the pure
+   logic — sync, import parsing, judging, calibration — which is genuinely
    most of the maths. What they cannot cover is feel (see Principles: the oracle
    is hardware). Both must be clean before you start and before you stop.
 3. **Pick the top unchecked item in "What's next"** unless the user says
@@ -128,14 +129,22 @@ src/
     ipc/                    # ipcMain.handle registrations, thin validation, delegate to services
     services/
       midi-service.ts       # CoreMIDI via @julusian/midi — list/open/close, note-on listener
-      library-service.ts    # import (copy audio + parse MIDI + difficulty), list, get, delete
+      intake.ts             # what are these files? → import plans, best kind first
+      library-service.ts    # import (copy audio + parse chart + difficulty), list, get, delete
+      chart.ts, game-chart.ts, sng.ts   # parsers: MIDI, .chart/game .mid, .sng
       results-service.ts    # per-song history JSON, newest first
     protocol/
-      song-audio.ts         # song-audio:// — streams audio from userData, Range-capable
+      song-audio.ts         # song-audio:// — streams audio (Range); takes a POST of a finished stem mix
   preload/
     index.ts                # contextBridge: the ONLY main↔renderer surface
   renderer/
-    lib/                    # drums.ts (labels/colors/default mapping), settings.ts, types.ts
+    lib/
+      autosync.ts           # chart → recording, automatically, with a verdict (runs in sync.worker.ts)
+      alignment.ts          # applying alignments; the older estimator, now only Sync's "try these" list
+      prepare-song.ts       # after import: mix stems, sync, save
+      use-add-songs.ts      # the one "Add songs" flow
+      play-notes.ts         # which notes the player is asked to hit
+      drums.ts, settings.ts, audio.ts
     components/ui/          # local Tailwind components (replaces the Glaze design system)
     views/                  # library, gameplay, results, settings, calibration
     router.tsx              # MEMORY history — no URL bar exists, so a URL is pure overhead
@@ -156,27 +165,33 @@ first paint flashes light.
 | `midi:closeDevice` | invoke | → `{ok}` |
 | `midi:getOpenDevice` | invoke | → `number \| null` |
 | `midi:note` | broadcast | → `{note, velocity, status, timestamp}` |
-| `songs:import` | invoke | `({audioPath, midiPath, name?})` → `SongMeta` |
+| `songs:inspect` | invoke | `(paths[])` → `IntakeResult` (plans + problems) |
+| `songs:import` | invoke | `(ImportSongInput)` → `{song, warnings}` |
+| `songs:getSyncHints` | invoke | `(id)` → `SyncHints` |
+| `songs:adoptMix` | invoke | `(id)` → `SongMeta` (after the mix is POSTed) |
 | `songs:list` | invoke | → `SongMeta[]` |
 | `songs:get` | invoke | `(id)` → `SongWithChart` |
 | `songs:delete` | invoke | `(id)` → `{ok}` |
 | `songs:setAlignment` | invoke | `({id, alignment})` → `SongMeta` |
 | `songs:setAnalysisAudio` | invoke | `({id, path \| null})` → `SongMeta` |
 | `songs:canTranscribe` | invoke | → `boolean` (is the Python toolchain present) |
-| `songs:transcribeFromAudio` | invoke | `({audioPath})` → `TranscriptionResult` |
+| `songs:transcribeFromAudio` | invoke | `({audioPaths, drumStemPath})` → `TranscriptionResult` |
 | `songs:transcribeProgress` | broadcast | → stage string (to the requesting window) |
-| `dialog:pickAudio` / `dialog:pickMidi` | invoke | → `string \| null` |
+| `dialog:pickAudio` | invoke | → `string \| null` |
+| `dialog:pickSong` | invoke | → `string[]` (files and folders) |
 | `results:list` | invoke | `(songId)` → `SongResult[]` |
 | `results:save` | invoke | `(input)` → `SongResult` |
 | `nav:goto` | broadcast | → path string (menu → route) |
 
 Audio is **not** on this list deliberately — it is served over
-`song-audio://audio?id=<id>&file=<name>`. Audio bytes never cross IPC.
+`song-audio://audio?id=<id>&file=<name>`. Audio bytes never cross IPC. The one
+upload, a mixed-down `audio.wav`, is a POST to the same URL.
 
 **Storage.** Main process, under `app.getPath("userData")`:
 `songs/<id>/` holds the copied audio file, `song.json` (metadata +
 `chart: {time, midiNote, velocity}[]`), `results.json` (`SongResult[]`,
-newest first), and optionally `analysis.<ext>` — an isolated drum stem that
+newest first), `sync-hints.json` (the MIDI's non-drum notes and a game chart's
+declared delays, read only by sync), and optionally `analysis.<ext>` — an isolated drum stem that
 only Sync's estimator reads (playback always uses the main audio). Renderer, in `localStorage` under `drumTrainer.settings`:
 `{midiMapping, hitWindows: {perfectMs, goodMs, edgeMs}, latencyOffsetMs,
 selectedDeviceIndex}`.
@@ -201,21 +216,25 @@ as a miss would punish the player for the app's ignorance of their kit.
 - `settings.latencyOffsetMs` — GLOBAL, one value for the whole app, from
   calibration. It models *hardware/IPC lag*: your kit, CoreMIDI, the audio
   output path.
-- `song.alignment` (`{offsetMs, tempoScale}`) — PER SONG. It models *the file
-  pair*: where the chart sits in the recording and whether the MIDI's tempo
-  matches it. Needed because a MIDI transcription and a commercial recording
-  have no shared master. Measured on the first real pair: the MIDI is a rigid
-  110.000bpm grid, the recording is ~109.68bpm, and the chart drifts ~600ms
-  apart over the song — enough to make ~64% of it auto-Miss on a constant
-  offset alone.
+- `song.alignment` — PER SONG. It models *the file pair*: where the chart sits in
+  the recording. `{offsetMs, tempoScale}` is a straight line; `warp`, when present,
+  REPLACES it with a bending map plus chart ranges to skip. Always go through
+  `chartTimeToAudioTime` and `isSkipped`, never the raw fields. Needed because a MIDI
+  and a commercial recording have no shared master, and few recordings hold one
+  tempo.
 
 Merging them would make calibrating your kit corrupt every song's alignment.
 
-**Auto-alignment is a suggestion, not an answer.** `offsetMs` is ambiguous by
-whole bars — a groove looks the same shifted a bar, so the correlator cannot
-tell. `tempoScale` is reliable; the bar is not. Always let the player confirm
-by ear and nudge ±1 bar. High confidence means "locked onto the groove", not
-"found the right bar".
+**Automatic sync must be able to say "I'm not sure".** Every import is synced and
+then checked (`alignment.check`); untrusted ones are badged **Check sync**. The trust
+rule was fixed before the held-out songs were scored. Changing it to rescue one song
+spends the only honest measurement there is: re-run the whole benchmark
+(`scripts/eval/README.md`) or leave it alone. A wrong "ready" costs the player far
+more than an unneeded "check".
+
+**Charts made for a recording are not searched for.** `chartSource: "package"` and
+`"transcribed"` are already in the audio's time, so sync starts at offset 0 and only
+corrects small lags. Searching moved correct generated charts to wrong beats.
 
 **`@julusian/midi` must stay externalized** in `electron.vite.config.ts` and
 listed in electron-builder's `files`/`asarUnpack`. It resolves its prebuilt
@@ -241,13 +260,13 @@ becomes a Promise in a string position and fails at runtime, not compile time.
 
 1. **Never compare backend MIDI timestamps to `audioEl.currentTime`.** They
    have no shared origin; latency belongs in the calibration offset.
-2. **Never generate chart notes from audio *implicitly*.** The MIDI file is the
-   only source the app charts from. A fallback that "helpfully" infers notes
+2. **Never generate chart notes from audio *implicitly*.** Notes come from a file a
+   person made: a MIDI or a game chart. A fallback that "helpfully" infers notes
    when a MIDI is missing or unparseable makes every score meaningless and
    nobody can tell — that is what this forbids, and it still does.
 
    **Explicit transcription is allowed and exists** (`scripts/transcribe/`,
-   surfaced as "Audio only…" in the Library). It is safe only while all three
+   surfaced as "Guess from audio" when a recording is added without a chart). It is safe only while all three
    hold, so do not erode them: it is **never** a fallback — a failed MIDI
    import stays a failed import; the player **asks** for it and waits; and the
    song is stored `chartSource: "transcribed"` and badged **Generated**

@@ -1,3 +1,55 @@
+# Evaluation: syncing, and transcription
+
+## Automatic sync (2026-12-29)
+
+`src/renderer/lib/autosync.ts`, measured on songs whose true answer is known.
+
+**The songs.** 48 performances from the Groove MIDI Dataset (Google Magenta): people
+playing drums, with the audio and every hit's exact time. Each got a synthesized
+band, and a "MIDI you might download" was made from it by quantizing, dropping and
+adding notes, changing the tempo, and in some songs adding or removing bars. 24 were
+used for building; the other 24 were scored once, after the trust rule was fixed.
+
+**"Landed"** means at least 75% of chart notes are within 50ms of a real hit of the
+same drum. **"Trusted"** means the app would show no badge.
+
+Held-out 24:
+
+| what you supply | landed | trusted | trusted but not landed |
+| --- | --- | --- | --- |
+| recording + full-band MIDI | 24 | 24 | 0 |
+| recording + drum stem + drums-only MIDI | 24 | 21 | 0 |
+| recording + drums-only MIDI | 23 | 14 | 1 (at 73%) |
+| the old aligner, recording + drums-only MIDI | 4 | 1 | not counted |
+
+Given the wrong song on purpose, 5 of 72 pairings were still trusted (2, 2 and 1 of
+24, in the order above).
+
+**Read these as optimistic.** The band is synthesized and its chords match the MIDI
+exactly, which real downloads won't. No commercial recording with a downloaded MIDI
+has been scored yet. Do not re-tune on the held-out set.
+
+Game charts and generated charts are checked in place, not searched for
+(`checkInPlace`). Held-out: a declared 250ms delay was applied the right way round in
+8 of 8, a 25ms lag was found to within 9ms in 7 of 8, and 0 of 24 wrong songs passed.
+
+## Scoring generated charts: `npm run eval:songs -- <folder>`
+
+Put `Song.mp3` and a human `Song.mid` side by side. Each song is transcribed as the
+app would, and compared with the human chart after `autoSync` has placed it.
+
+**This replaces the ~44% below, which measured the ruler as much as the model.** That
+number placed each human chart with a straight line. The same method applied to a
+PERFECT transcription (the held-out songs' true hits) scores a mean of **32%** at
+±25ms, range 11-69%. This command scores the same perfect answer at **70%** (84% at
+±50ms); the rest is the human chart being quantized where the drummer wasn't. So:
+
+- 44% is not evidence the model is that bad, nor that it is good. It needs re-running.
+- Compare scores with that ~70 ceiling, not with 100.
+- "Footloose 9%" may be an alignment failure. Re-score before writing a song off.
+
+---
+
 # Transcription evaluation harness
 
 Answers one question: **how good would audio transcription have to get before it
@@ -222,6 +274,9 @@ classification re-imported as thresholding. The measured case for revisiting it
 is hi-hat recall. See `scripts/transcribe/README.md` for usage and limits.
 
 ## Findings on TEN human-charted songs (2026-07-19) — Red was optimistic
+
+> **Do not quote these numbers.** The alignment they rest on was wrong too often; see
+> `npm run eval:songs` at the top.
 
 n went from 1 to 11. The user supplied ten songs with genuine human drum MIDIs
 (Talking Heads, Prince, Biggie, Dead Kennedys, Kenny Loggins, Dixie Chicks,

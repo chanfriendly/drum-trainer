@@ -5,6 +5,42 @@ Most recent first.
 
 ---
 
+### 2026-12-29: songs import, sync and check themselves
+
+The complaint was that songs took work the player doesn't have the skills for. The
+answer is a ladder of inputs (README, "What to give it"), each automated as far as
+its information allows, behind one **Add songs** button.
+
+**Decided**
+
+- **Rhythm-game songs are the best input.** A person placed every hit against that
+  exact file, so there is nothing to infer. `scan-chart` parses `.chart`/`.mid`;
+  `.sng` is read by our own ~80 lines, because the published reader needs Node
+  stream shims and is built for downloads.
+- **Sync is a bending map with a verdict**, replacing offset + tempo scale + "pick
+  one by ear". Drummers drift and versions differ by whole bars; no straight line
+  fits either. The verdict compares the fit with chance, with the same chart a beat
+  or bar away, and with the MIDI's chords.
+- **A MIDI's other instruments are kept** (`sync-hints.json`). Drums repeat every bar;
+  chords usually don't. This took trusted songs from 14 to 24 of 24 held-out.
+- **Generated charts skip the search.** They come from the audio, so they start in
+  place. The old flow sent them to Sync, whose aligner landed 4 of 24 test songs: a
+  correct chart could be moved to a wrong beat and then look like bad transcription.
+- **Stems are mixed in the renderer** and POSTed back over `song-audio://`, because
+  only Chromium decodes every format we accept and audio must not cross IPC.
+
+**Discovered**
+
+- **The 44% transcription score measured the aligner as much as the model.** A
+  perfect transcription scores 32% under that method. See `scripts/eval/README.md`.
+- Landing on *a* drum proves little: with bars inserted, 80-92% of notes still hit
+  the right kind of drum, because grooves repeat. That is why the check needs chance
+  and near-miss comparisons rather than a hit rate.
+
+**Tried and dropped** (no gain on the benchmark): repairing inserted bars after the
+fit, scoring against a shuffled chart, and a wider second search.
+
+
 ### 2026-07-19: ten ground-truth songs — the real accuracy is ~44%, not 70%
 
 The user supplied ten songs with genuine human drum MIDIs (Talking Heads,

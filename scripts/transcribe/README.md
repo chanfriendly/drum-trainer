@@ -1,9 +1,8 @@
 # Drum transcription — audio in, `.mid` out
 
 Turns an isolated drum stem into a drum MIDI the app can import. This is an
-**offline tool**: the app itself never infers notes from audio (that rule is
-untouched); this script produces the `.mid` file that the normal import flow
-consumes.
+**last resort**: a game chart or a MIDI beats it every time. The app only runs it
+when the player asks, and marks the result **Generated**.
 
 ```bash
 # one-time setup (Python 3.11 — 3.12+ breaks the ADT ecosystem's pins)
@@ -25,7 +24,8 @@ drums in intros), and `--threshold crash=0.55` roughly halves cymbal false
 positives. Details in **Known limits** below.
 
 `chart_from_audio.py` wraps all of this — separation, transcription, gating,
-crash threshold — into one call and is what the app shells out to. Use it
+crash threshold — into one call and is what the app shells out to. Pass a stem you
+already have with `--stem`, and extra instrument files with `--add`. Use it
 rather than driving `adtof_transcribe.py` directly unless you're experimenting.
 
 ## Testing the pipeline
@@ -126,8 +126,8 @@ the stem in Sync.
 - **One cymbal class.** Everything cymbal-ish becomes note 49 (crash). No
   crash/ride distinction, no open/closed hat.
 - **Toms over-trigger** (precision ~23%).
-- **~10ms early bias**, tight spread. Constant, so the app's per-song Sync
-  alignment absorbs it — do not add a correction here on top.
+- **~10ms early bias**, tight spread. The app corrects lags of 12ms and up on
+  import, so most of this one stays. It is well inside the ±25ms Perfect window.
 - **Some songs collapse entirely, and full-mix input does not rescue them.**
   Kate Bush's *Hounds of Love* transcribes as **67% toms with zero hi-hats and
   zero cymbals** from the mix (62% from the stem) — a 1985 Fairlight/gated
