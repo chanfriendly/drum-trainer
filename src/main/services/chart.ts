@@ -9,7 +9,7 @@
 
 import { Midi } from "@tonejs/midi";
 
-import type { ChartNote, Difficulty } from "../../shared/types.js";
+import type { ChartNote, Difficulty, PitchedNote } from "../../shared/types.js";
 
 export function difficultyFor(notesPerSecond: number): Difficulty {
   if (notesPerSecond < 2) return "Easy";
@@ -22,8 +22,9 @@ export function difficultyFor(notesPerSecond: number): Difficulty {
  * Parse a MIDI file's drum track into a chart.
  *
  * Prefers percussion tracks (GM channel 10, which is index 9 zero-based, or a
- * track flagged percussion). Falls back to every track when a file has no
- * percussion track, so an import never silently yields an empty chart.
+ * track flagged percussion), then a track that merely CALLS itself drums — some
+ * exporters put every instrument on channel 1. Falls back to every track when a
+ * file has neither, so an import never silently yields an empty chart.
  *
  * Notes keep their RAW GM note number — lanes are assigned at judge time via
  * the editable mapping. See CLAUDE.md → Conventions.
@@ -34,12 +35,22 @@ export function parseChart(data: Uint8Array): {
   bpm: number | null;
   /** False when the file had no percussion track and we fell back to all tracks. */
   usedPercussionTracks: boolean;
+  /**
+   * Everything that ISN'T drums. Never charted, never played — auto-sync compares
+   * these chords with the recording's, which is what tells one bar from the next.
+   */
+  pitched: PitchedNote[];
 } {
   const midi = new Midi(data);
 
-  const percussionTracks = midi.tracks.filter(
+  let percussionTracks = midi.tracks.filter(
     (track) => track.instrument?.percussion === true || track.channel === 9,
   );
+  if (percussionTracks.every((track) => track.notes.length === 0)) {
+    percussionTracks = midi.tracks.filter(
+      (track) => track.notes.length > 0 && /\b(drums?|drum ?kit|percussion)\b/i.test(track.name),
+    );
+  }
   const tracks = percussionTracks.length > 0 ? percussionTracks : midi.tracks;
 
   const chart: ChartNote[] = [];
@@ -55,6 +66,16 @@ export function parseChart(data: Uint8Array): {
   }
   chart.sort((a, b) => a.time - b.time);
 
+  const ms = (seconds: number): number => Math.round(seconds * 1000) / 1000;
+  const pitched =
+    percussionTracks.length === 0
+      ? []
+      : midi.tracks
+          .filter((track) => !percussionTracks.includes(track))
+          .flatMap((track) => track.notes)
+          .map((note): PitchedNote => [ms(note.time), ms(note.time + note.duration), note.midi])
+          .sort((a, b) => a[0] - b[0]);
+
   // The FIRST tempo only. A file may have a tempo map, but this is used for one
   // thing — sizing the Sync screen's ±1 bar nudge — and a bar is only a useful
   // unit where the tempo is steady anyway. Null when the file declares none.
@@ -65,6 +86,7 @@ export function parseChart(data: Uint8Array): {
     duration: midi.duration,
     bpm,
     usedPercussionTracks: percussionTracks.length > 0,
+    pitched,
   };
 }
 

@@ -16,6 +16,8 @@
  * real song in tests/alignment.test.ts.
  */
 
+import type { SongAlignment, SyncWarp } from "../../shared/types.js";
+
 // Analysis sample rate. Onsets don't need fidelity, and this keeps the FFT cheap.
 export const ANALYSIS_SAMPLE_RATE = 22050;
 const N_FFT = 1024;
@@ -67,7 +69,7 @@ export interface AlignmentEstimate {
 // Iterative in-place radix-2 Cooley-Tukey. Only used at N_FFT, which is a power
 // of two by construction.
 
-function fftInPlace(re: Float32Array, im: Float32Array): void {
+export function fftInPlace(re: Float32Array, im: Float32Array): void {
   const n = re.length;
 
   // Bit-reversal permutation.
@@ -298,9 +300,52 @@ export function estimateAlignment(
 /** Apply an alignment to a chart time. The one place the mapping is defined. */
 export function chartTimeToAudioTime(
   chartSeconds: number,
-  alignment: { offsetMs: number; tempoScale: number },
+  alignment: Pick<SongAlignment, "offsetMs" | "tempoScale" | "warp">,
 ): number {
+  if (alignment.warp && alignment.warp.anchors.length > 0) {
+    return mapThroughAnchors(alignment.warp.anchors, chartSeconds);
+  }
   return chartSeconds * alignment.tempoScale + alignment.offsetMs / 1000;
+}
+
+/** Piecewise-linear lookup, extrapolating with the end slopes. */
+export function mapThroughAnchors(anchors: readonly [number, number][], t: number): number {
+  if (anchors.length === 0) return t;
+  if (anchors.length === 1) return t - anchors[0][0] + anchors[0][1];
+  let i = 1;
+  if (t > anchors[0][0]) {
+    let lo = 1;
+    let hi = anchors.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (anchors[mid][0] < t) lo = mid + 1;
+      else hi = mid;
+    }
+    i = lo;
+  }
+  const [c0, a0] = anchors[i - 1];
+  const [c1, a1] = anchors[i];
+  return a0 + ((t - c0) * (a1 - a0)) / (c1 - c0);
+}
+
+/** Is this chart time inside a range the recording doesn't contain? */
+export function isSkipped(warp: SyncWarp | undefined, t: number): boolean {
+  return !!warp && warp.skip.some(([a, b]) => t >= a && t < b);
+}
+
+/** Slide a whole alignment along the recording, keeping its shape. */
+export function shiftAlignment(alignment: SongAlignment, deltaMs: number): SongAlignment {
+  const { warp } = alignment;
+  return {
+    ...alignment,
+    offsetMs: alignment.offsetMs + deltaMs,
+    ...(warp && {
+      warp: {
+        ...warp,
+        anchors: warp.anchors.map(([c, a]): [number, number] => [c, a + deltaMs / 1000]),
+      },
+    }),
+  };
 }
 
 // ── Candidate ranking (the way out of the bar ambiguity) ──────────────

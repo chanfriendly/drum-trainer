@@ -54,6 +54,41 @@ export interface ChartNote {
   velocity: number;
 }
 
+/** A non-drum note from the same MIDI: [startSec, endSec, pitch]. Sync reads its harmony. */
+export type PitchedNote = [start: number, end: number, pitch: number];
+
+/** What the imported files said that helps sync but isn't part of the chart. */
+export interface SyncHints {
+  pitched: PitchedNote[];
+  /** Shifts a game chart declares, both signs — see checkInPlace in autosync.ts. */
+  delaysMs: number[];
+}
+
+/**
+ * A time map that can bend: chart seconds → audio seconds, piecewise linear.
+ *
+ * `offsetMs`/`tempoScale` describe a straight line, which only fits a recording
+ * that holds one tempo from a chart with the same bars. This describes the rest.
+ */
+export interface SyncWarp {
+  /** [chartSec, audioSec], strictly increasing in both. */
+  anchors: [number, number][];
+  /** Chart ranges [from, to) the recording doesn't contain. Not played, not scored. */
+  skip: [number, number][];
+}
+
+/** What an automatic sync found when it checked its own answer. */
+export interface SyncCheck {
+  /** Good enough to play without anyone listening first. */
+  trusted: boolean;
+  /** Share of kicks and snares that land on a real hit, 0–1. */
+  hitRate: number;
+  /** The same share with the chart deliberately misplaced: what luck scores. */
+  chanceRate: number;
+  /** Plain-language reason when not trusted. */
+  reason: string | null;
+}
+
 /**
  * Maps chart time onto audio time: `audioSeconds = chartSeconds * tempoScale +
  * offsetMs/1000`.
@@ -88,6 +123,10 @@ export interface SongAlignment {
    * trusting a bad auto-estimate.
    */
   confidence: number;
+  /** When present, REPLACES offsetMs/tempoScale for mapping. See SyncWarp. */
+  warp?: SyncWarp;
+  /** Absent on hand-made alignments: the player's ear outranks the check. */
+  check?: SyncCheck;
 }
 
 export const NO_ALIGNMENT: SongAlignment = {
@@ -142,6 +181,8 @@ export interface SongMeta {
    */
   chartSource: "midi" | "transcribed";
 }
+
+export type ChartSource = "package" | "midi" | "transcribed";
 
 export interface SongWithChart extends SongMeta {
   chart: ChartNote[];
