@@ -17,6 +17,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:transcribe": ".venv-adt/bin/python scripts/transcribe/test_pipeline.py",
+    "eval:songs": "vite-node scripts/eval/score-songs.ts",
     "dist:mac": "npm run build && electron-builder --mac --config electron-builder.yml"
   },
   "dependencies": {
@@ -44,6 +45,7 @@
     "tailwindcss": "^4.2.2",
     "typescript": "^5.7.2",
     "vite": "^7.1.0",
+    "vite-node": "^3.2.4",
     "vitest": "^3.0.0"
   },
   "license": "MIT"
