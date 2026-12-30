@@ -115,6 +115,54 @@ export function Button({
   );
 }
 
+// ── Segmented ─────────────────────────────────────────────────────────
+
+/** A few choices, one at a time, all visible. */
+export function Segmented<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+  className,
+}: {
+  label: string;
+  value: T;
+  options: { value: T; label: string; title?: string; disabled?: boolean }[];
+  onChange: (value: T) => void;
+  className?: string;
+}) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label={label}
+      className={cx(
+        "titlebar-no-drag flex items-center gap-0.5 rounded-lg border border-border-subtle bg-surface-raised p-0.5",
+        className,
+      )}
+    >
+      {options.map((o) => (
+        <button
+          key={o.value}
+          role="radio"
+          aria-checked={o.value === value}
+          disabled={o.disabled}
+          onClick={() => onChange(o.value)}
+          title={o.title}
+          className={cx(
+            "flex-1 whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition",
+            "disabled:pointer-events-none disabled:opacity-40",
+            o.value === value
+              ? "bg-white/15 text-text-primary"
+              : "text-text-muted hover:text-text-primary",
+          )}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 // ── Badge ─────────────────────────────────────────────────────────────
 
 export function Badge({

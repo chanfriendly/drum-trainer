@@ -22,6 +22,7 @@ import { RootView } from "./views/root-view.js";
 import { LibraryView } from "./views/library-view.js";
 import { SyncView } from "./views/sync-view.js";
 import { GameplayView } from "./views/gameplay-view.js";
+import { PracticeView } from "./views/practice-view.js";
 import { SettingsView } from "./views/settings-view.js";
 import { ResultsView } from "./views/results-view.js";
 import { CalibrationView } from "./views/calibration-view.js";
@@ -35,6 +36,9 @@ const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   ),
 });
 
+const asDifficulty = (value: unknown): Difficulty =>
+  DIFFICULTY_ORDER.includes(value as Difficulty) ? (value as Difficulty) : "Expert";
+
 const libraryRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: LibraryView });
 
 const gameplayRoute = createRoute({
@@ -45,9 +49,22 @@ const gameplayRoute = createRoute({
   // the tier it was launched at: changing the preference mid-song can't then
   // rescore the half already played (same reason gameplay snapshots settings).
   validateSearch: (search: Record<string, unknown>): { difficulty: Difficulty } => ({
-    difficulty: DIFFICULTY_ORDER.includes(search.difficulty as Difficulty)
-      ? (search.difficulty as Difficulty)
-      : "Expert",
+    difficulty: asDifficulty(search.difficulty),
+  }),
+});
+
+const practiceRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/practice/$songId",
+  component: PracticeView,
+  // `from` and `to` (seconds in the recording) open it on one passage. Without them it
+  // opens on the one that went worst.
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { difficulty: Difficulty; from?: number; to?: number } => ({
+    difficulty: asDifficulty(search.difficulty),
+    ...(typeof search.from === "number" &&
+      typeof search.to === "number" && { from: search.from, to: search.to }),
   }),
 });
 
@@ -78,6 +95,7 @@ const syncRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   libraryRoute,
   gameplayRoute,
+  practiceRoute,
   resultsRoute,
   settingsRoute,
   calibrationRoute,

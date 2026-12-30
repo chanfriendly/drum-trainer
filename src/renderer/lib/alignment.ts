@@ -296,6 +296,18 @@ export function chartTimeToAudioTime(
   return chartSeconds * alignment.tempoScale + alignment.offsetMs / 1000;
 }
 
+/** The way back, for putting something the player pointed at into the chart. */
+export function audioTimeToChartTime(
+  audioSeconds: number,
+  alignment: Pick<SongAlignment, "offsetMs" | "tempoScale" | "warp">,
+): number {
+  if (alignment.warp && alignment.warp.anchors.length > 0) {
+    const back = alignment.warp.anchors.map(([c, a]): [number, number] => [a, c]);
+    return mapThroughAnchors(back, audioSeconds);
+  }
+  return (audioSeconds - alignment.offsetMs / 1000) / alignment.tempoScale;
+}
+
 /** Piecewise-linear lookup, extrapolating with the end slopes. */
 export function mapThroughAnchors(anchors: readonly [number, number][], t: number): number {
   if (anchors.length === 0) return t;

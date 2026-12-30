@@ -186,7 +186,8 @@ const CLICK_HZ = { kick: 600, snare: 1800 };
 
 /** The drums that carry the beat. Clicking the hats too would be a blur. */
 export type ClickNote = PlayNote & { drumType: keyof typeof CLICK_HZ };
-export const isClickNote = (note: PlayNote): note is ClickNote => note.drumType in CLICK_HZ;
+export const isClickNote = <T extends PlayNote>(note: T): note is T & ClickNote =>
+  note.drumType in CLICK_HZ;
 
 export class AlignmentPreview {
   private ctx: AudioContext | null = null;

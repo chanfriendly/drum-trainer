@@ -157,7 +157,7 @@ export function drawHighway(canvas: HTMLCanvasElement, frame: HighwayFrame): voi
     const dt = ns.audioTime - currentTime;
     if (dt > LOOKAHEAD_SEC) break;
     if (ns.judgment != null) continue;
-    if (dt < -0.1) continue;
+    if (dt < (ns.faded ? 0 : -0.1)) continue;
 
     const laneIdx = DRUM_TYPES.indexOf(ns.drumType);
     const x = laneIdx * laneW + laneW * 0.1;

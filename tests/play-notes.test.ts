@@ -34,7 +34,7 @@ describe("buildPlayNotes", () => {
 
   it("drops notes that fall before the audio starts", () => {
     const early = { ...STILL, offsetMs: -1500 };
-    expect(buildPlayNotes([at(1, 36), at(2, 36)], MAP, early)).toEqual([
+    expect(buildPlayNotes([at(1, 36), at(2, 36)], MAP, early)).toMatchObject([
       { audioTime: 0.5, drumType: "kick" },
     ]);
   });

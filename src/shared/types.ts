@@ -313,9 +313,34 @@ export interface SongResult {
    * "Expert", which is true of every one of them (Expert was all there was).
    */
   difficulty: Difficulty;
+  /**
+   * How each part of the song went, to say what to practice. Absent from results saved
+   * before this was kept.
+   */
+  pieces?: PieceResult[];
+}
+
+export interface PieceResult {
+  name: string;
+  /** Seconds in the recording. */
+  from: number;
+  to: number;
+  hit: number;
+  total: number;
 }
 
 export type ResultInput = Omit<SongResult, "id" | "playedAt">;
+
+/** The fastest a passage has been played clean, on every drum in it. */
+export interface PracticeMark {
+  /** Seconds in the recording. */
+  from: number;
+  to: number;
+  /** 1 is full speed. */
+  speed: number;
+  difficulty: Difficulty;
+  playedAt: number;
+}
 
 // ── Settings (renderer-owned, localStorage) ───────────────────────────
 

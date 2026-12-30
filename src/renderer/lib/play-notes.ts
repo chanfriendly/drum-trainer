@@ -14,6 +14,12 @@ export interface PlayNote {
   drumType: DrumType;
 }
 
+/** With the drum it came from, for when the app has to play it. */
+export interface ChartedNote extends PlayNote {
+  midiNote: number;
+  velocity: number;
+}
+
 /**
  * Two notes in one lane closer than this are one hit.
  *
@@ -28,8 +34,8 @@ export function buildPlayNotes(
   chart: ChartNote[],
   mapping: Record<number, DrumType>,
   alignment: SongAlignment,
-): PlayNote[] {
-  const notes: PlayNote[] = [];
+): ChartedNote[] {
+  const notes: ChartedNote[] = [];
   for (const n of chart) {
     // Unmapped notes are DROPPED, not scored as misses: it means the app doesn't
     // know this kit, and the player shouldn't be punished for that.
@@ -39,7 +45,8 @@ export function buildPlayNotes(
     const audioTime = chartTimeToAudioTime(n.time, alignment);
     // Before the audio starts there is no moment at which it could be hit.
     if (audioTime < 0) continue;
-    notes.push({ audioTime, drumType: mapping[n.midiNote] });
+    const { midiNote, velocity } = n;
+    notes.push({ audioTime, drumType: mapping[midiNote], midiNote, velocity });
   }
   notes.sort((a, b) => a.audioTime - b.audioTime);
 

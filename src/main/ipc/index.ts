@@ -14,12 +14,14 @@ import { BrowserWindow, ipcMain } from "electron";
 
 import * as midi from "../services/midi-service.js";
 import * as library from "../services/library-service.js";
+import * as practice from "../services/practice-service.js";
 import * as results from "../services/results-service.js";
 import * as transcription from "../services/transcription-service.js";
 import { inspect } from "../services/intake.js";
 import { pickAudioFile, pickSongFiles } from "../dialogs.js";
 import { logger } from "../logger.js";
 import type {
+  ChartNote,
   Difficulty,
   DrumType,
   JudgmentBreakdown,
@@ -77,6 +79,15 @@ function asCheck(value: unknown): SyncCheck {
     chanceRate: asNumber(check.chanceRate, "chanceRate"),
     reason: typeof check.reason === "string" ? check.reason : null,
   };
+}
+
+/**
+ * Validated rather than cast: an unrecognised tier would silently pool a run into the
+ * wrong leaderboard, and "Expert" is the safe reading of a caller that didn't say (it is
+ * what every pre-tier result was).
+ */
+function asDifficulty(value: unknown): Difficulty {
+  return DIFFICULTY_ORDER.includes(value as Difficulty) ? (value as Difficulty) : "Expert";
 }
 
 /** Broadcast to every open window. */
@@ -200,6 +211,41 @@ export function registerHandlers(): void {
     );
   });
 
+  ipcMain.handle("songs:setChart", (_event, arg: unknown) => {
+    const obj = asRecord(arg);
+    if (!Array.isArray(obj.chart)) throw new Error('Expected a list for "chart".');
+    const chart = obj.chart.map((n: unknown): ChartNote => {
+      const note = asRecord(n);
+      return {
+        time: asNumber(note.time, "time"),
+        midiNote: asNumber(note.midiNote, "midiNote"),
+        velocity: asNumber(note.velocity, "velocity"),
+      };
+    });
+    return library.setChart(asString(obj.id, "id"), chart);
+  });
+
+  ipcMain.handle("songs:restoreChart", (_event, arg: unknown) =>
+    library.restoreChart(asString(arg, "id")),
+  );
+
+  // ── Practice ────────────────────────────────────────────────────────
+  ipcMain.handle("practice:list", (_event, arg: unknown) =>
+    practice.listMarks(asString(arg, "songId")),
+  );
+
+  ipcMain.handle("practice:save", (_event, arg: unknown) => {
+    const obj = asRecord(arg);
+    const mark = asRecord(obj.mark);
+    return practice.saveMark(asString(obj.songId, "songId"), {
+      from: asNumber(mark.from, "from"),
+      to: asNumber(mark.to, "to"),
+      speed: asNumber(mark.speed, "speed"),
+      difficulty: asDifficulty(mark.difficulty),
+      playedAt: Date.now(),
+    });
+  });
+
   // ── Results history ─────────────────────────────────────────────────
   ipcMain.handle("results:list", (_event, arg: unknown) =>
     results.listResults(asString(arg, "songId")),
@@ -215,12 +261,19 @@ export function registerHandlers(): void {
       totalNotes: asNumber(r.totalNotes, "totalNotes"),
       overall: r.overall as JudgmentBreakdown,
       perDrum: r.perDrum as Record<DrumType, JudgmentBreakdown>,
-      // Validated rather than cast: an unrecognised tier would silently pool a
-      // run into the wrong leaderboard, and "Expert" is the safe reading of a
-      // caller that didn't say (it is what every pre-tier result was).
-      difficulty: DIFFICULTY_ORDER.includes(r.difficulty as Difficulty)
-        ? (r.difficulty as Difficulty)
-        : "Expert",
+      difficulty: asDifficulty(r.difficulty),
+      ...(Array.isArray(r.pieces) && {
+        pieces: r.pieces.map((p: unknown) => {
+          const piece = asRecord(p);
+          return {
+            name: asString(piece.name, "name"),
+            from: asNumber(piece.from, "from"),
+            to: asNumber(piece.to, "to"),
+            hit: asNumber(piece.hit, "hit"),
+            total: asNumber(piece.total, "total"),
+          };
+        }),
+      }),
     });
   });
 

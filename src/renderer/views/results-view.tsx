@@ -3,16 +3,24 @@
  *
  * Read-only: gameplay writes these, this reads them. The per-drum breakdown is
  * the point — a single accuracy number tells you that you did badly, the
- * breakdown tells you it was the ride, which is the thing you can act on.
+ * breakdown tells you it was the ride, which is the thing you can act on. Likewise the
+ * parts of the song that went worst: each opens in Practice, on exactly that passage.
  */
 
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeftIcon, PlayIcon } from "lucide-react";
+import { ArrowLeftIcon, PlayIcon, RepeatIcon } from "lucide-react";
 
-import type { Difficulty, DrumType, JudgmentBreakdown, SongResult } from "../../shared/types.js";
+import type {
+  Difficulty,
+  DrumType,
+  JudgmentBreakdown,
+  PieceResult,
+  SongResult,
+} from "../../shared/types.js";
 import { Button, EmptyState, Spinner } from "../components/ui.js";
 import { loadSettings } from "../lib/settings.js";
+import { weakest } from "../lib/weak-spots.js";
 import { DRUM_COLORS, DRUM_LABELS, DRUM_TYPES } from "../lib/drums.js";
 
 const JUDGMENT_COLORS = {
@@ -115,6 +123,13 @@ export function ResultsView() {
               <ResultCard
                 key={result.id}
                 result={result}
+                onPractice={({ from, to }) =>
+                  void navigate({
+                    to: "/practice/$songId",
+                    params: { songId },
+                    search: { difficulty: result.difficulty, from, to },
+                  })
+                }
                 isBest={
                   bestByDifficulty.get(result.difficulty)?.id === result.id &&
                   results.filter((r) => r.difficulty === result.difficulty).length > 1
@@ -128,7 +143,16 @@ export function ResultsView() {
   );
 }
 
-function ResultCard({ result, isBest }: { result: SongResult; isBest: boolean }) {
+function ResultCard({
+  result,
+  isBest,
+  onPractice,
+}: {
+  result: SongResult;
+  isBest: boolean;
+  onPractice: (piece: PieceResult) => void;
+}) {
+  const weak = weakest(result.pieces ?? []);
   return (
     <article className="rounded-xl border border-border-subtle bg-surface-raised p-5">
       <div className="flex flex-wrap items-baseline justify-between gap-3">
@@ -195,6 +219,28 @@ function ResultCard({ result, isBest }: { result: SongResult; isBest: boolean })
           })}
         </div>
       </div>
+
+      {weak.length > 0 && (
+        <div className="mt-5">
+          <h3 className="text-xs font-medium uppercase tracking-wide text-text-muted">
+            Work on these
+          </h3>
+          <ul className="mt-2 space-y-1">
+            {weak.map((piece) => (
+              <li key={piece.from} className="flex items-center gap-3 text-sm">
+                <span className="min-w-0 flex-1 truncate">{piece.name}</span>
+                <span className="font-mono text-xs tabular-nums text-text-muted">
+                  {piece.hit}/{piece.total}
+                </span>
+                <Button onClick={() => onPractice(piece)} aria-label={`Practice ${piece.name}`}>
+                  <RepeatIcon className="size-4" />
+                  Practice
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </article>
   );
 }

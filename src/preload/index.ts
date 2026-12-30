@@ -13,11 +13,13 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 
 import type {
+  ChartNote,
   ImportResult,
   ImportSongInput,
   IntakeResult,
   MidiDevice,
   MidiNoteEvent,
+  PracticeMark,
   ResultInput,
   SongAlignment,
   SongMeta,
@@ -64,6 +66,10 @@ const api = {
     /** Persist a chart↔audio alignment. See SongAlignment for why this exists. */
     setAlignment: (id: string, alignment: SongAlignment): Promise<SongMeta> =>
       ipcRenderer.invoke("songs:setAlignment", { id, alignment }),
+    /** Save notes the player fixed. The original is kept; restoreChart goes back to it. */
+    setChart: (id: string, chart: ChartNote[]): Promise<SongMeta> =>
+      ipcRenderer.invoke("songs:setChart", { id, chart }),
+    restoreChart: (id: string): Promise<SongMeta> => ipcRenderer.invoke("songs:restoreChart", id),
     /** Is the offline transcription toolchain installed on this machine? */
     canTranscribe: (): Promise<boolean> => ipcRenderer.invoke("songs:canTranscribe"),
     /**
@@ -93,6 +99,11 @@ const api = {
   results: {
     list: (songId: string): Promise<SongResult[]> => ipcRenderer.invoke("results:list", songId),
     save: (input: ResultInput): Promise<SongResult> => ipcRenderer.invoke("results:save", input),
+  },
+  practice: {
+    list: (songId: string): Promise<PracticeMark[]> => ipcRenderer.invoke("practice:list", songId),
+    save: (songId: string, mark: PracticeMark): Promise<PracticeMark[]> =>
+      ipcRenderer.invoke("practice:save", { songId, mark }),
   },
   /** Menu → route navigation (the "Settings…" item). */
   onNavigate: (callback: (path: string) => void): (() => void) =>

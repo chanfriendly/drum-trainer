@@ -16,6 +16,7 @@ import {
   MusicIcon,
   PlayIcon,
   PlusIcon,
+  RepeatIcon,
   SettingsIcon,
   SlidersHorizontalIcon,
   SparklesIcon,
@@ -36,6 +37,7 @@ import {
   ConfirmDialog,
   EmptyState,
   InfoTip,
+  Segmented,
   Spinner,
   useToast,
 } from "../components/ui.js";
@@ -87,45 +89,6 @@ function useBestResults(songIds: string[], difficulty: Difficulty) {
       return Object.fromEntries(entries);
     },
   });
-}
-
-/** Segmented difficulty picker. The choice is global, like a rhythm game's. */
-function DifficultyPicker({
-  value,
-  onChange,
-}: {
-  value: Difficulty;
-  onChange: (d: Difficulty) => void;
-}) {
-  return (
-    <div
-      role="radiogroup"
-      aria-label="Difficulty"
-      className="titlebar-no-drag flex items-center gap-0.5 rounded-lg border border-border-subtle bg-surface-raised p-0.5"
-    >
-      {DIFFICULTY_ORDER.map((d) => (
-        <button
-          key={d}
-          role="radio"
-          aria-checked={d === value}
-          onClick={() => onChange(d)}
-          title={
-            d === "Expert"
-              ? "The chart exactly as written."
-              : `Thinned chart — fewer hi-hats and kicks. Scores are tracked separately from other difficulties.`
-          }
-          className={
-            "rounded-md px-2.5 py-1 text-xs font-medium transition " +
-            (d === value
-              ? "bg-surface text-text-primary shadow-sm"
-              : "text-text-muted hover:text-text-primary")
-          }
-        >
-          {d}
-        </button>
-      ))}
-    </div>
-  );
 }
 
 export function LibraryView() {
@@ -192,8 +155,17 @@ export function LibraryView() {
       <header className="titlebar-drag flex h-13 shrink-0 items-center justify-between border-b border-border-subtle pl-20 pr-3">
         <span className="text-sm font-semibold">Drum Trainer</span>
         <div className="flex items-center gap-2">
-          <DifficultyPicker
+          <Segmented
+            label="Difficulty"
             value={difficulty}
+            options={DIFFICULTY_ORDER.map((d) => ({
+              value: d,
+              label: d,
+              title:
+                d === "Expert"
+                  ? "The chart exactly as written."
+                  : "Thinned chart: fewer hi-hats and kicks. Scores are tracked separately from other difficulties.",
+            }))}
             onChange={(d) => {
               setDifficulty(d);
               updateSettings({ preferredDifficulty: d });
@@ -271,7 +243,7 @@ export function LibraryView() {
                 <SortHeader by="album" sort={sort} onSort={sortBy} className="w-[19%]">
                   Album
                 </SortHeader>
-                <SortHeader by="added" sort={sort} onSort={sortBy} className="w-52">
+                <SortHeader by="added" sort={sort} onSort={sortBy} className="w-60">
                   Date added
                 </SortHeader>
               </tr>
@@ -285,6 +257,13 @@ export function LibraryView() {
                   onPlay={() =>
                     void navigate({
                       to: "/gameplay/$songId",
+                      params: { songId: song.id },
+                      search: { difficulty },
+                    })
+                  }
+                  onPractice={() =>
+                    void navigate({
+                      to: "/practice/$songId",
                       params: { songId: song.id },
                       search: { difficulty },
                     })
@@ -395,6 +374,7 @@ function SongRow({
   song,
   best,
   onPlay,
+  onPractice,
   onResults,
   onSync,
   onDelete,
@@ -402,6 +382,7 @@ function SongRow({
   song: SongMeta;
   best: SongResult | null;
   onPlay: () => void;
+  onPractice: () => void;
   onResults: () => void;
   onSync: () => void;
   onDelete: () => void;
@@ -474,6 +455,14 @@ function SongRow({
             title="Sync chart to audio"
           >
             <SlidersHorizontalIcon className="size-4" />
+          </Button>
+          <Button
+            variant="ghost"
+            onClick={onPractice}
+            aria-label={`Practice ${song.name}`}
+            title="Practice one part at a time"
+          >
+            <RepeatIcon className="size-4" />
           </Button>
           <Button variant="accent" onClick={onPlay}>
             <PlayIcon className="size-4" />

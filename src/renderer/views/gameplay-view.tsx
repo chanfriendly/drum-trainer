@@ -36,6 +36,9 @@ import { drawHighway, HitEffects, useCanvasSize } from "../lib/highway.js";
 import { blankBreakdown, finalAccuracy, Judge, runningAccuracy, scoreForHit } from "../lib/judge.js";
 import { buildPlayNotes } from "../lib/play-notes.js";
 import { loadSettings } from "../lib/settings.js";
+import { mapSong } from "../lib/song-map.js";
+import { useKit } from "../lib/use-kit.js";
+import { byPiece } from "../lib/weak-spots.js";
 
 function buildPerDrum(): Record<DrumType, JudgmentBreakdown> {
   return {
@@ -145,23 +148,7 @@ function GameplayCanvas({ song, difficulty }: { song: SongWithChart; difficulty:
     }
   }, [song.alignment, song.name, toast]);
 
-  // ── MIDI device ─────────────────────────────────────────────────────
-  useEffect(() => {
-    if (selectedDeviceIndex === null) {
-      toast.error("No MIDI device selected — pick your kit in Settings. Nothing will be judged.");
-      return;
-    }
-    // One attempt, one message. Retrying a device that isn't there just floods
-    // the screen; the player needs to leave and fix it in Settings either way.
-    window.drumTrainer.midi.openDevice(selectedDeviceIndex).catch(() => {
-      toast.error(
-        "Couldn't open your MIDI device — it may have been unplugged. Nothing will be judged. Check it in Settings.",
-      );
-    });
-    return () => {
-      void window.drumTrainer.midi.closeDevice().catch(() => undefined);
-    };
-  }, [selectedDeviceIndex, toast]);
+  useKit(selectedDeviceIndex);
 
   // ── Countdown ───────────────────────────────────────────────────────
   useEffect(() => {
@@ -277,6 +264,10 @@ function GameplayCanvas({ song, difficulty }: { song: SongWithChart; difficulty:
       overall: { ...overallRef.current },
       perDrum: { ...perDrumRef.current },
       difficulty,
+      pieces: byPiece(
+        mapSong(song, buildPlayNotes(song.chart, midiMapping, song.alignment)).pieces,
+        judgeRef.current.notes,
+      ),
     };
 
     try {
@@ -286,7 +277,7 @@ function GameplayCanvas({ song, difficulty }: { song: SongWithChart; difficulty:
     }
     await window.drumTrainer.midi.closeDevice().catch(() => undefined);
     void navigate({ to: "/results/$songId", params: { songId: song.id } });
-  }, [song.id, totalNotes, navigate, toast]);
+  }, [song, midiMapping, difficulty, totalNotes, navigate, toast]);
 
   const quit = async () => {
     endedRef.current = true;

@@ -26,6 +26,11 @@
   --color-drum-ride: #06b6d4;
 }
 
+html {
+  /* Scrollbars, checkboxes and sliders the system draws. */
+  color-scheme: dark;
+}
+
 html,
 body,
 #root {
