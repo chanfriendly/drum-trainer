@@ -17,19 +17,21 @@ import { ArrowLeftIcon, FileAudioIcon, PlayIcon, SquareIcon, WandSparklesIcon } 
 import type { SongAlignment, SongWithChart } from "../../shared/types.js";
 import { Button, Spinner, useToast } from "../components/ui.js";
 import {
+  ANALYSIS_SAMPLE_RATE,
   analyzeAlignment,
   chartTimeToAudioTime,
   describeShift,
-  isSkipped,
   onsetEnvelope,
   shiftAlignment,
   type AlignmentCandidate,
 } from "../lib/alignment.js";
-import { AlignmentPreview, loadAnalysisPcm } from "../lib/audio.js";
+import { AlignmentPreview, isClickNote, loadAnalysisPcm } from "../lib/audio.js";
+import { emptyStretches, loudness } from "../lib/coverage.js";
+import { formatDuration } from "../lib/drums.js";
+import { buildPlayNotes } from "../lib/play-notes.js";
 import { alignSong } from "../lib/prepare-song.js";
+import { loadSettings } from "../lib/settings.js";
 
-/** Beat-carrying notes — what the preview clicks on. Hats would be a blur. */
-const BEAT_NOTES = new Set([35, 36, 38, 40]);
 const PREVIEW_SEC = 12;
 /** A chart can be right at the start and wrong by the end, so offer all three. */
 const LISTEN_AT: [string, number][] = [
@@ -114,9 +116,29 @@ function SyncEditor({
     };
   }, []);
 
-  const beatTimes = useMemo(
-    () => song.chart.filter((n) => BEAT_NOTES.has(n.midiNote)).map((n) => n.time),
-    [song.chart],
+  // Exactly what the game would ask the player to hit, with this alignment.
+  const [mapping] = useState(() => loadSettings().midiMapping);
+  const notes = useMemo(
+    () => buildPlayNotes(song.chart, mapping, alignment),
+    [alignment, mapping, song.chart],
+  );
+  const clicks = useMemo(() => notes.filter(isClickNote), [notes]);
+  const missingDrum = (["kick", "snare"] as const).find(
+    (drum) => !clicks.some((n) => n.drumType === drum),
+  );
+
+  // Not under the "song" key: saving waits for that to refresh, and this decodes audio.
+  const levelsQuery = useQuery({
+    queryKey: ["loudness", song.id, song.analysisAudioFile ?? song.audioFile],
+    queryFn: async () => loudness(await loadAnalysisPcm(song), ANALYSIS_SAMPLE_RATE),
+    enabled: !analyzing && !song.pendingStems,
+    staleTime: Infinity,
+  });
+  const levels = levelsQuery.data;
+  const synced = alignment.source !== "none";
+  const empty = useMemo(
+    () => (levels && synced ? emptyStretches(notes.map((n) => n.audioTime), levels) : []),
+    [levels, notes, synced],
   );
 
   // A bar is the natural nudge unit because the ambiguity IS bar-shaped.
@@ -175,6 +197,8 @@ function SyncEditor({
       }
       await window.drumTrainer.songs.setAnalysisAudio(song.id, stemPath);
       await queryClient.invalidateQueries({ queryKey: ["song", song.id] });
+      // A replacement can have the same file name, so the key alone won't notice it.
+      void queryClient.invalidateQueries({ queryKey: ["loudness", song.id] });
       toast.success(
         pick
           ? "Stem attached. Press “Line it up” again and it will listen to the stem."
@@ -187,28 +211,30 @@ function SyncEditor({
     }
   };
 
-  /** @param where How far through the song to listen, 0–1. */
-  const togglePreview = async (where: number) => {
+  const stopPreview = () => {
     clearTimeout(previewEnd.current);
-    if (playing) {
-      preview.current.stop();
-      setPlaying(false);
-      return;
-    }
+    preview.current.stop();
+    setPlaying(false);
+  };
+
+  /** @param where How far through the song to listen, 0–1. */
+  const listenAt = (where: number) => {
+    // Start a little before a CLICKED note — not the first charted note. Those
+    // differ: the clicks are kicks and snares, but chart[0] is whatever comes
+    // first, often a hat in a count-in. On the first real song that gap was
+    // 7.6s, so the preview played most of its 12s in silence and read as "the
+    // click is broken".
+    const click = clicks[Math.floor(where * Math.max(0, clicks.length - 1))];
+    return listenFrom((click?.audioTime ?? 0) - 1);
+  };
+
+  const listenFrom = async (seconds: number, expectClicks = true) => {
+    clearTimeout(previewEnd.current);
     try {
-      // Start a little before a CLICKED note — not the first charted note. Those
-      // differ: the clicks are kicks and snares, but chart[0] is whatever comes
-      // first, often a hat in a count-in. On the first real song that gap was
-      // 7.6s, so the preview played most of its 12s in silence and read as "the
-      // click is broken".
-      const playable = beatTimes.filter(
-        (t) => !isSkipped(alignment.warp, t) && chartTimeToAudioTime(t, alignment) >= 0,
-      );
-      const click = playable[Math.floor(where * Math.max(0, playable.length - 1))];
-      const from = Math.max(0, chartTimeToAudioTime(click ?? 0, alignment) - 1);
       setPlaying(true);
-      const clicks = await preview.current.play(song, beatTimes, alignment, from, PREVIEW_SEC);
-      if (clicks === 0) {
+      const from = Math.max(0, seconds);
+      const scheduled = await preview.current.play(song, clicks, from, PREVIEW_SEC);
+      if (scheduled === 0 && expectClicks) {
         // Silence with no explanation is indistinguishable from a broken click.
         toast.error("No kick or snare falls in the previewed window — nothing to click on.");
       }
@@ -364,18 +390,24 @@ function SyncEditor({
         <section className="rounded-xl border border-border-subtle bg-surface-raised p-5">
           <div className="text-sm font-medium">Check it by ear</div>
           <p className="mt-1 text-xs text-text-muted">
-            Plays {PREVIEW_SEC}s with a click on every kick and snare in the chart. The clicks should
-            sit on the drums at the start, the middle and the end.
+            Plays {PREVIEW_SEC}s with a low click on every kick in the chart and a high one on every
+            snare. Each should sit on its own drum at the start, the middle and the end.
           </p>
+          {missingDrum && (
+            <p className="mt-2 text-xs text-drum-crash">
+              This chart has no {missingDrum} notes, so you won&apos;t hear any{" "}
+              {missingDrum === "kick" ? "low" : "high"} clicks.
+            </p>
+          )}
           <div className="mt-4 flex flex-wrap items-center gap-2">
             {playing ? (
-              <Button onClick={() => void togglePreview(0)}>
+              <Button onClick={stopPreview}>
                 <SquareIcon className="size-4" />
                 Stop
               </Button>
             ) : (
               LISTEN_AT.map(([label, where]) => (
-                <Button key={label} onClick={() => void togglePreview(where)} disabled={analyzing}>
+                <Button key={label} onClick={() => void listenAt(where)} disabled={analyzing}>
                   <PlayIcon className="size-4" />
                   {label}
                 </Button>
@@ -401,6 +433,42 @@ function SyncEditor({
           {!song.bpm && (
             <p className="mt-3 text-xs text-drum-crash">
               This MIDI declares no tempo, so a bar&apos;s length is unknown — nudging by ½s instead.
+            </p>
+          )}
+
+          {/* Start, Middle and End are samples, so a hole between them goes unheard. */}
+          {empty.length > 0 && !analyzing && (
+            <div className="mt-4 rounded-lg bg-surface p-3 text-xs">
+              <span className="font-medium text-drum-crash">Nothing to play here.</span>{" "}
+              <span className="text-text-muted">
+                {song.analysisAudioFile
+                  ? "The recording has drums in these stretches, but the chart has no notes."
+                  : "The chart has no notes in these stretches. If you hear drums, it's missing them."}
+              </span>
+              <ul className="mt-2 space-y-1">
+                {empty.map(({ from, to }) => {
+                  const range = `${formatDuration(from)} to ${formatDuration(to)}`;
+                  return (
+                    <li key={from} className="flex items-center justify-between gap-4">
+                      <span className="font-mono tabular-nums">{range}</span>
+                      <Button
+                        aria-label={`Listen, ${range}`}
+                        // From just before, so the clicks can be heard stopping.
+                        onClick={() => void listenFrom(from - 2, false)}
+                        disabled={playing}
+                      >
+                        <PlayIcon className="size-4" />
+                        Listen
+                      </Button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+          {levelsQuery.isError && (
+            <p className="mt-3 text-xs text-text-muted">
+              Couldn&apos;t check for stretches with no notes. ({levelsQuery.error.message})
             </p>
           )}
         </section>

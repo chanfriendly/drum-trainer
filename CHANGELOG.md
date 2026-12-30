@@ -5,6 +5,22 @@ Most recent first.
 
 ---
 
+### 2026-12-30: the Sync screen shows wrong drums and missing passages
+
+The player could hear that the beat was right but not whether the drum was, because kick
+and snare shared one click. Now the kick is low (600Hz) and the snare high (1800Hz).
+Measured against ten songs' loudest moments, the low one is usually 1-3dB weaker, 5dB at worst.
+
+The screen also lists stretches of 5s or more where the recording has drums and the chart has
+no notes (`coverage.ts`), with a Listen button. With a drum stem it found every hole already
+known on ten real songs, and none when given the drum model's own charts. Without a stem it
+can't tell drums from the band, so it says so.
+
+**Decided:** this does not feed the trust badge. That rule was fixed before scoring, so
+adding to it means re-running the whole benchmark.
+
+---
+
 ### 2026-12-30: two July branches joined, and sync met real downloads
 
 **Decided**

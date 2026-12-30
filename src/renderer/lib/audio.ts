@@ -8,8 +8,9 @@
  * The bytes come over `song-audio://`, never IPC — see CLAUDE.md → Architecture.
  */
 
-import type { SongAlignment, SongMeta } from "../../shared/types.js";
-import { ANALYSIS_SAMPLE_RATE, chartTimeToAudioTime, isSkipped } from "./alignment.js";
+import type { SongMeta } from "../../shared/types.js";
+import { ANALYSIS_SAMPLE_RATE } from "./alignment.js";
+import type { PlayNote } from "./play-notes.js";
 
 export function songAudioUrl(song: SongMeta, file = song.audioFile): string {
   const params = new URLSearchParams({ id: song.id, file });
@@ -155,7 +156,7 @@ export async function uploadMix(song: SongMeta, wav: Blob): Promise<void> {
 
 /**
  * Preview player: plays the song from a given point with a click on each charted
- * note, so the player can HEAR whether the chart lines up.
+ * kick and snare, so the player can HEAR whether the chart lines up.
  *
  * This is the confirmation step that makes auto-alignment safe. The estimator
  * cannot tell which bar is correct (a groove looks identical shifted a bar), so
@@ -171,19 +172,27 @@ export async function uploadMix(song: SongMeta, wav: Blob): Promise<void> {
  */
 const PREVIEW_MUSIC_GAIN = 0.4;
 
+/**
+ * Low for the kick, high for the snare, over an octave apart. With one sound for both
+ * you can hear that the beat is right but not that it is on the right drum.
+ */
+const CLICK_HZ = { kick: 600, snare: 1800 };
+
+/** The drums that carry the beat. Clicking the hats too would be a blur. */
+export type ClickNote = PlayNote & { drumType: keyof typeof CLICK_HZ };
+export const isClickNote = (note: PlayNote): note is ClickNote => note.drumType in CLICK_HZ;
+
 export class AlignmentPreview {
   private ctx: AudioContext | null = null;
   private source: AudioBufferSourceNode | null = null;
 
   /**
-   * @param noteTimes Chart times, in CHART seconds (the alignment is applied here).
    * @returns how many clicks were scheduled — zero means the caller picked a
    *   window with nothing in it, which must not look like silence-as-success.
    */
   async play(
     song: SongMeta,
-    noteTimes: number[],
-    alignment: SongAlignment,
+    notes: ClickNote[],
     fromSeconds: number,
     durationSeconds: number,
   ): Promise<number> {
@@ -207,11 +216,9 @@ export class AlignmentPreview {
     source.start(startAt, fromSeconds, durationSeconds);
 
     let scheduled = 0;
-    for (const chartTime of noteTimes) {
-      if (isSkipped(alignment.warp, chartTime)) continue;
-      const audioTime = chartTimeToAudioTime(chartTime, alignment);
+    for (const { audioTime, drumType } of notes) {
       if (audioTime < fromSeconds || audioTime > fromSeconds + durationSeconds) continue;
-      this.scheduleClick(ctx, startAt + (audioTime - fromSeconds));
+      this.scheduleClick(ctx, startAt + (audioTime - fromSeconds), CLICK_HZ[drumType]);
       scheduled++;
     }
     return scheduled;
@@ -224,15 +231,15 @@ export class AlignmentPreview {
    * band as hats and vocal sibilance and blends into them. The octave above
    * gives it an edge that reads as "not part of the music".
    */
-  private scheduleClick(ctx: AudioContext, when: number): void {
+  private scheduleClick(ctx: AudioContext, when: number, pitch: number): void {
     const gain = ctx.createGain();
     gain.connect(ctx.destination);
     gain.gain.setValueAtTime(0.9, when);
     gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.04);
 
     for (const [freq, level] of [
-      [1800, 1],
-      [3600, 0.5],
+      [pitch, 1],
+      [2 * pitch, 0.5],
     ]) {
       const osc = ctx.createOscillator();
       const partial = ctx.createGain();

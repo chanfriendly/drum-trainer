@@ -146,6 +146,7 @@ src/
       autosync.ts           # chart → recording, automatically, with a verdict (runs in sync.worker.ts)
       alignment.ts          # applying alignments; the older estimator, now only Sync's "try these" list
       prepare-song.ts       # after import: mix stems, sync, save
+      coverage.ts           # drums in the recording with nothing to play; Sync screen only
       use-add-songs.ts      # the one "Add songs" flow
       play-notes.ts         # which notes the player is asked to hit
       drums.ts, settings.ts, audio.ts
