@@ -17,6 +17,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:transcribe": ".venv-adt/bin/python scripts/transcribe/test_pipeline.py",
+    "eval:sync": "vite-node scripts/eval/score-sync.ts",
     "eval:songs": "vite-node scripts/eval/score-songs.ts",
     "dist:mac": "npm run build && electron-builder --mac --config electron-builder.yml"
   },
