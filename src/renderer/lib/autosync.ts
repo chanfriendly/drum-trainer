@@ -1096,6 +1096,55 @@ function missingPassage(times: Float64Array, levels: Float32Array): string | nul
   );
 }
 
+/** Long enough to hold a verse's worth of beats, short enough to be only one passage. */
+const PASSAGE_SEC = 30;
+/** Fewer kicks and snares than this and luck decides the score. */
+const PASSAGE_NOTES = 24;
+/**
+ * Below this a passage lands on hits hardly better than luck. Measured on 40 songs: placed
+ * right, the worst passage of 39 scored 0.29 or more; with 45 seconds from the middle
+ * moved, 3 in 4 fell under this.
+ */
+const LOST = 0.2;
+
+/**
+ * Where the chart stops following the recording and later finds it again.
+ *
+ * PARTS can't see this: it looks at either side of one mistake, and here both sides are
+ * fine. Bohemian Rhapsody's opera is the case that showed it.
+ */
+function lostPassage(
+  audio: AudioFeatures,
+  chart: ChartNote[],
+  times: Float64Array,
+  beatSec: number,
+): string | null {
+  const isBeat = (n: ChartNote): boolean => [KICK, SNARE].includes(weightsFor(n.midiNote));
+  const lost: { from: number; to: number }[] = [];
+  const end = chart[chart.length - 1].time;
+  for (let start = chart[0].time; start < end - PASSAGE_SEC / 2; start += PASSAGE_SEC / 3) {
+    const inside: number[] = [];
+    chart.forEach((n, i) => {
+      const here = n.time >= start && n.time < start + PASSAGE_SEC;
+      if (here && isBeat(n) && !Number.isNaN(times[i])) inside.push(i);
+    });
+    if (inside.length < PASSAGE_NOTES) continue;
+    const at = Float64Array.from(inside, (i) => times[i]);
+    if (landing(audio, inside.map((i) => chart[i]), at, beatSec).skill >= LOST) continue;
+    const before = lost[lost.length - 1];
+    const [from, to] = [Math.max(0, at[0]), at[at.length - 1]];
+    if (before && from <= before.to) before.to = to;
+    else lost.push({ from, to });
+  }
+  if (lost.length === 0) return null;
+  const { from, to } = lost.reduce((a, b) => (b.to - b.from > a.to - a.from ? b : a));
+  const more = lost.length > 1 ? ` It isn't the only place.` : "";
+  return (
+    `Around ${formatDuration(from)} to ${formatDuration(to)} the chart loses the recording.` +
+    `${more} The MIDI may be played differently there.`
+  );
+}
+
 function verify(
   audio: AudioFeatures,
   notes: Notes,
@@ -1143,6 +1192,10 @@ function verify(
         : "Part of the chart fits almost as well somewhere else, so a section may be misplaced.";
   } else if (spreadMs > 30) {
     reason = "Parts of the song don't settle on a steady position.";
+  }
+  if (rightSong) {
+    const lost = lostPassage(audio, chart, times, beatSec);
+    if (lost) reason = reason ? `${reason} ${lost}` : lost;
   }
   // Every note can land on a hit while a whole passage has none. Only the drums alone
   // can show that: in a full mix it might just be the band playing without them.

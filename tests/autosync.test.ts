@@ -247,6 +247,20 @@ describe("runSync", () => {
     expect(check!.reason).toMatch(/drums from 1:0\d to 1:2\d that aren't in the chart/);
   });
 
+  it("doubts a chart that goes its own way in the middle", { timeout: 30_000 }, () => {
+    const song = makeSong(13, 60);
+    // The same song either side of forty seconds that the band plays another way.
+    const middle = (t: number): boolean => t >= 40 && t < 80;
+    const other = makeSong(77, 60)
+      .drums.filter((n) => middle(n.time))
+      .map((n) => ({ ...n, time: 40 + (((n.time - 40) * 1.13) % 40) }));
+    const played = [...song.drums.filter((n) => !middle(n.time)), ...other];
+    const audio = render({ drums: played, chords: song.chords }, (t) => t, 122);
+    const check = autoSync(audioFeatures(audio), song.drums, { bpm: 120, pitched: song.chords })!.report;
+    expect(check.trusted).toBe(false);
+    expect(check.reason).toMatch(/Around 0:[34]\d to 1:[12]\d the chart loses the recording/);
+  });
+
   it("doesn't doubt a chart that covers the drums", { timeout: 30_000 }, () => {
     expect(runSync(job(song.drums, drumsAlone))!.check!.trusted).toBe(true);
   });
