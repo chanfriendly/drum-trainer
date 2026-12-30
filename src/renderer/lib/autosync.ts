@@ -36,7 +36,15 @@ import type {
   SyncHints,
   SyncWarp,
 } from "../../shared/types.js";
-import { ANALYSIS_SAMPLE_RATE, fftInPlace, isSkipped, mapThroughAnchors } from "./alignment.js";
+import {
+  ANALYSIS_SAMPLE_RATE,
+  chartTimeToAudioTime,
+  fftInPlace,
+  isSkipped,
+  mapThroughAnchors,
+} from "./alignment.js";
+import { LEVEL_SEC, loudness, missingPassages, sounding } from "./coverage.js";
+import { formatDuration } from "./drums.js";
 
 const N_FFT = 1024;
 const HOP = 256;
@@ -83,6 +91,10 @@ export interface AudioFeatures {
   chromaFrames: number;
   /** 12 × chromaFrames, frame-major, unit-length and mean-removed. */
   chroma: Float32Array;
+  /** From `loudness`: of the drum stem when there is one, else of the recording. */
+  levels: Float32Array;
+  /** Whether that is the drums alone, so that sound means somebody is drumming. */
+  drumsOnly: boolean;
   durationSec: number;
 }
 
@@ -165,6 +177,8 @@ export function audioFeatures(mono: Float32Array): AudioFeatures {
     frames,
     onset,
     ...chromagram(mono),
+    levels: loudness(mono, ANALYSIS_SAMPLE_RATE),
+    drumsOnly: false,
     durationSec: mono.length / ANALYSIS_SAMPLE_RATE,
   };
 }
@@ -260,10 +274,13 @@ function chartChroma(pitched: PitchedNote[], durationSec: number): Float32Array 
 
 interface Path {
   scale: number;
-  /** Window centres, chart seconds. */
+  /** Centres of the windows it uses, chart seconds. Skipped ones are left out. */
   centres: number[];
   /** Offset per window, seconds: audio = chart * scale + offset. */
   offsets: number[];
+  /** Was there a cut (in the chart, the recording or both) just before this window? */
+  cutBefore: boolean[];
+  hopSec: number;
   total: number;
 }
 
@@ -280,26 +297,71 @@ interface SearchOptions {
 /** Cost of one grid step of drift between windows, and of a structural jump. */
 const STEP_COST = 0.35;
 /**
- * A jump must be earned over roughly a minute of the song fitting better.
- *
- * Tuned down, the path hops between look-alike bars whenever a fill is messy —
- * and a chart for the WRONG song can always be made to look plausible by hopping
- * often enough. At 14, most drums-only charts were broken this way; with harmony
- * present the result is identical anywhere from 20 to 45, so err high.
+ * Price of a cut, in seconds of well-fitting music, so it means the same in a busy song
+ * and a sparse one. Too cheap, and a messy fill buys a cut that isn't there; the repair
+ * step in `autoSync` can afford cheaper ones because it knows where to look.
  */
-const JUMP_COST = 45;
-/** Charged per chart note that falls before the recording starts or after it ends. */
+const CUT_SEC = 5;
+/**
+ * Price of a second of the recording with nothing to play, as a share of what the same
+ * second of well-fitting chart earns.
+ */
+const HOLE_COST = 0.5;
+/** Leaving out less than this at either end of the recording costs less than a full cut. */
+const EDGE_SEC = 2;
+/** Bars look alike, so the search can change over this far from where the cut really is. */
+const CUT_REACH_SEC = 8;
+/** A part whose lead over its rivals is below this may belong somewhere else. */
+const SHAKY = 0.03;
+/**
+ * A line starts "from the top" if it misses no more of the recording than this first...
+ */
+const LATE_SEC = 5;
+/** ...and then stays for at least this long, not just a token bar before moving on. */
+const OPENING_SEC = 30;
+/**
+ * How much worse a line from the top may fit and still be preferred.
+ *
+ * A chart shorter than its recording has to leave something out, and in a repetitive
+ * song it fits almost as well anywhere. People who make short versions keep the start.
+ */
+const FROM_THE_TOP = 0.03;
+/** Charged per chart note where the recording is silent, or hasn't started, or is over. */
 const OUTSIDE_COST = 0.8;
 /** Harmony's say relative to the drums'. */
 const CHROMA_WEIGHT = 1.6;
 
-/** Score every window at every offset. Row-major [window][offset]. */
+/**
+ * Each frame becomes the strongest within `reach` of it.
+ *
+ * The search tries offsets a few frames apart. Programmed drums hit so exactly that
+ * their peaks are narrower than that, and which of two placements happened to fall on
+ * the grid would decide between them.
+ */
+function widen(env: Float32Array, reach: number): Float32Array {
+  return env.map((_, i) => {
+    let max = -Infinity;
+    for (let k = Math.max(0, i - reach); k <= Math.min(env.length - 1, i + reach); k++) {
+      if (env[k] > max) max = env[k];
+    }
+    return max;
+  });
+}
+
+interface Observed {
+  /** Row-major [window][offset]. */
+  score: Float32Array;
+  centres: number[];
+  nOffsets: number;
+}
+
+/** Score every window at every offset. */
 function observe(
   audio: AudioFeatures,
   notes: Notes,
   chroma: Float32Array | null,
   o: SearchOptions,
-): { score: Float32Array; centres: number[]; nOffsets: number } {
+): Observed {
   const nOffsets = Math.floor(((o.maxOffset - o.minOffset) * FPS) / o.stepFrames) + 1;
   const last = notes.time[notes.time.length - 1];
   const centres: number[] = [];
@@ -308,6 +370,11 @@ function observe(
     if (c + o.windowSec / 2 >= last) break;
   }
   const score = new Float32Array(centres.length * nOffsets);
+  const onset = audio.onset.map((env) => widen(env, o.stepFrames / 2));
+  const on = sounding(audio.levels);
+  const silent = Float32Array.from({ length: audio.frames }, (_, f) =>
+    on[Math.floor(f / FPS / LEVEL_SEC)] ? 0 : OUTSIDE_COST,
+  );
 
   let from = 0;
   centres.forEach((centre, w) => {
@@ -321,11 +388,16 @@ function observe(
     for (let i = from; i < notes.time.length && notes.time[i] < hi; i++) {
       outside.push(notes.time[i]);
       const base = Math.round((notes.time[i] * o.scale + o.minOffset) * FPS - FRAME_LEAD);
+      for (let j = Math.max(0, Math.ceil(-base / o.stepFrames)); j < nOffsets; j++) {
+        const f = base + j * o.stepFrames;
+        if (f >= silent.length) break;
+        row[j] -= silent[f];
+      }
       for (let b = 0; b < N_BANDS; b++) {
         const weight = notes.weight[i * N_BANDS + b];
         if (weight === 0) continue;
         energy += weight * weight;
-        const env = audio.onset[b];
+        const env = onset[b];
         // Clip the offset range to where this note is inside the audio.
         const jLo = Math.max(0, Math.ceil(-base / o.stepFrames));
         const jHi = Math.min(nOffsets - 1, Math.floor((env.length - 1 - base) / o.stepFrames));
@@ -391,23 +463,99 @@ function addChroma(
   }
 }
 
-/** The best line across the contour map. Drifting is cheap, jumping is not. */
+/** Seconds of the recording with something going on, up to each grid step. */
+function soundingBefore(audio: AudioFeatures, stepSec: number): Float32Array {
+  const on = sounding(audio.levels);
+  const total = new Float32Array(Math.ceil(audio.durationSec / stepSec) + 1);
+  for (let u = 1; u < total.length; u++) {
+    const playing = on[Math.floor(((u - 0.5) * stepSec) / LEVEL_SEC)] ?? false;
+    total[u] = total[u - 1] + (playing ? stepSec : 0);
+  }
+  return total;
+}
+
+/**
+ * The best line across the contour map. Drifting is cheap, cutting is not.
+ *
+ * A cut can drop part of the chart (bars the recording doesn't have), pass over part
+ * of the recording (bars the chart doesn't have), or both, and it pays for each: the
+ * dropped windows earn nothing, and the recording passed over is charged by the
+ * second, the same as at either end. Priced only per cut, however long, the best line
+ * for a repetitive song would happily leave out a minute of it.
+ */
 function tracePath(
   audio: AudioFeatures,
   notes: Notes,
-  chroma: Float32Array | null,
+  { score, centres, nOffsets }: Observed,
   o: SearchOptions,
+  fromTheTop = false,
+  cutSec = CUT_SEC,
 ): Path {
-  const { score, centres, nOffsets } = observe(audio, notes, chroma, o);
   const K = centres.length;
+  const stepSec = o.stepFrames / FPS;
+
+  // What a window is worth when it fits, so the price of a hole is in the same money.
+  const peaks = centres.map((_, w) =>
+    score.subarray(w * nOffsets, (w + 1) * nOffsets).reduce((a, b) => Math.max(a, b)),
+  );
+  peaks.sort((a, b) => a - b);
+  const worth = peaks[K >> 1] / o.hopSec;
+  const holeCost = HOLE_COST * worth;
+  const cutCost = cutSec * worth;
+  const heard = soundingBefore(audio, stepSec);
+  const end = heard.length - 1;
+  const heardBy = (u: number): number => heard[Math.max(0, Math.min(end, u))];
+  /** Price of everything in the recording before this grid step going unplayed. */
+  const owed = (u: number): number => holeCost * heardBy(u);
+
+  // The recording's time as a grid step: window w at offset j sits at base[w] + j.
+  const base = centres.map((c) => Math.round((c * o.scale + o.minOffset) / stepSec));
+  const hop = Math.round((o.hopSec * o.scale) / stepSec);
+  const lowest = base[0];
+  const span = base[K - 1] + nOffsets - lowest;
+  // Best line so far ending anywhere at or before each step, whichever window it used.
+  const ending = new Float32Array(span).fill(-Infinity);
+  const endingAt = new Int32Array(span).fill(-1);
+  const upTo = new Float32Array(span);
+  const upToAt = new Int32Array(span);
+
   const back = new Int32Array(K * nOffsets);
-  let prev = Float32Array.from(score.subarray(0, nOffsets));
+  let prev = new Float32Array(nOffsets);
   let cur = new Float32Array(nOffsets);
+  // Leaving something out at either end is a cut like any other. Were it free, extra bars
+  // in the middle would never be cut: the chart would slide off the end instead.
+  const edge = (missedSec: number, overhangSteps: number): number =>
+    cutCost * Math.min(1, (missedSec + Math.max(0, overhangSteps) * stepSec) / EDGE_SEC);
+  const firstNote = Math.round((o.windowSec / 2) * (o.scale / stepSec));
+  const last = notes.time[notes.time.length - 1];
+  const lastNote = Math.round(((last - centres[K - 1]) * o.scale) / stepSec);
+  for (let j = 0; j < nOffsets; j++) {
+    const u = base[0] + j - firstNote;
+    const missed = heardBy(u);
+    prev[j] =
+      fromTheTop && missed > LATE_SEC ? -Infinity : score[j] - owed(u) - edge(missed, -u);
+  }
 
   for (let w = 1; w < K; w++) {
-    let bestAt = 0;
-    for (let j = 1; j < nOffsets; j++) if (prev[j] > prev[bestAt]) bestAt = j;
-    const jump = prev[bestAt] - JUMP_COST;
+    for (let j = 0; j < nOffsets; j++) {
+      const u = base[w - 1] + j;
+      const value = prev[j] + owed(u);
+      if (value > ending[u - lowest]) {
+        ending[u - lowest] = value;
+        endingAt[u - lowest] = (w - 1) * nOffsets + j;
+      }
+    }
+    let best = -Infinity;
+    let bestAt = -1;
+    for (let i = 0; i < span; i++) {
+      if (ending[i] > best) {
+        best = ending[i];
+        bestAt = endingAt[i];
+      }
+      upTo[i] = best;
+      upToAt[i] = bestAt;
+    }
+
     for (let j = 0; j < nOffsets; j++) {
       let v = prev[j];
       let from = j;
@@ -419,9 +567,15 @@ function tracePath(
         v = prev[j + 1] - STEP_COST;
         from = j + 1;
       }
-      if (jump > v) {
-        v = jump;
-        from = bestAt;
+      from += (w - 1) * nOffsets;
+      // Cut: carry on from anywhere earlier in both the chart and the recording.
+      const u = base[w] + j - hop;
+      if (u >= lowest && !(fromTheTop && w * o.hopSec < OPENING_SEC)) {
+        const cut = upTo[u - lowest] - owed(u) - cutCost;
+        if (cut > v) {
+          v = cut;
+          from = -1 - upToAt[u - lowest];
+        }
       }
       cur[j] = v + score[w * nOffsets + j];
       back[w * nOffsets + j] = from;
@@ -429,15 +583,27 @@ function tracePath(
     [prev, cur] = [cur, prev];
   }
 
+  const final = (j: number): number => {
+    const u = base[K - 1] + j + lastNote;
+    return prev[j] - (owed(end) - owed(u)) - edge(heard[end] - heardBy(u), u - end);
+  };
   let j = 0;
-  for (let i = 1; i < nOffsets; i++) if (prev[i] > prev[j]) j = i;
-  const total = prev[j];
-  const offsets = new Array<number>(K);
-  for (let w = K - 1; w >= 0; w--) {
-    offsets[w] = o.minOffset + (j * o.stepFrames) / FPS;
-    j = back[w * nOffsets + j];
+  for (let i = 1; i < nOffsets; i++) if (final(i) > final(j)) j = i;
+  const { scale, hopSec } = o;
+  const path: Path = { scale, hopSec, centres: [], offsets: [], cutBefore: [], total: final(j) };
+  for (let at = (K - 1) * nOffsets + j; ; ) {
+    const w = Math.floor(at / nOffsets);
+    path.centres.push(centres[w]);
+    path.offsets.push(o.minOffset + (at % nOffsets) * stepSec);
+    const from = back[at];
+    path.cutBefore.push(w > 0 && from < 0);
+    if (w === 0) break;
+    at = from < 0 ? -1 - from : from;
   }
-  return { scale: o.scale, centres, offsets, total };
+  path.centres.reverse();
+  path.offsets.reverse();
+  path.cutBefore.reverse();
+  return path;
 }
 
 // ── Refinement ────────────────────────────────────────────────────────
@@ -481,8 +647,12 @@ function locateJump(
   to: number,
   offA: number,
   offB: number,
+  dropped: number,
 ): { cut: number; skip: number } {
-  const skip = Math.max(0, (offA - offB) / scale);
+  // Exact when the chart simply has extra bars. When the recording has its own bars in
+  // their place, the offsets only give the difference, so go by the windows dropped.
+  const extra = Math.max(0, (offA - offB) / scale);
+  const skip = dropped - extra > 3 ? dropped : extra;
   const idx: number[] = [];
   for (let i = 0; i < notes.time.length; i++) {
     if (notes.time[i] >= from && notes.time[i] <= to + skip) idx.push(i);
@@ -502,9 +672,6 @@ function locateJump(
   return { cut: best.cut, skip };
 }
 
-/** A path step bigger than drift can explain is a different part of the song. */
-const JUMP_SEC = 0.25;
-
 function toPieces(audio: AudioFeatures, notes: Notes, path: Path): Piece[] {
   const last = notes.time[notes.time.length - 1];
   const pieces: Piece[] = [];
@@ -512,15 +679,17 @@ function toPieces(audio: AudioFeatures, notes: Notes, path: Path): Piece[] {
   let chartFrom = -Infinity;
   for (let w = 0; w < path.centres.length; w++) {
     const c = path.centres[w];
-    if (w > 0 && Math.abs(path.offsets[w] - path.offsets[w - 1]) > JUMP_SEC) {
+    if (path.cutBefore[w]) {
+      const before = path.centres[w - 1];
       const { cut, skip } = locateJump(
         audio,
         notes,
         path.scale,
-        path.centres[w - 1] - 3,
-        c + 3,
+        before - 3,
+        before + path.hopSec + 3,
         path.offsets[w - 1],
         path.offsets[w],
+        c - before - path.hopSec,
       );
       pieces.push({ chartFrom, chartTo: cut, anchors });
       anchors = [];
@@ -530,6 +699,72 @@ function toPieces(audio: AudioFeatures, notes: Notes, path: Path): Piece[] {
   }
   pieces.push({ chartFrom, chartTo: Infinity, anchors });
   return pieces.filter((p) => p.anchors.length > 0 && p.chartFrom < last);
+}
+
+/**
+ * Place every cut again, now that both sides are lined up properly. While they were only
+ * roughly right, whichever happened to be closer won bars that belong to the other.
+ */
+function recut(audio: AudioFeatures, notes: Notes, pieces: Piece[], scale: number): Piece[] {
+  const placed = pieces.map((p) => ({ ...p }));
+  for (let k = 1; k < placed.length; k++) {
+    const [left, right] = [placed[k - 1], placed[k]];
+    const near = left.chartTo;
+    const offsetOf = (p: Piece): number => mapThroughAnchors(p.anchors, near) - near * scale;
+    const { cut, skip } = locateJump(
+      audio,
+      notes,
+      scale,
+      Math.max(near - CUT_REACH_SEC, left.chartFrom),
+      Math.min(near + CUT_REACH_SEC, right.chartTo),
+      offsetOf(left),
+      offsetOf(right),
+      right.chartFrom - near,
+    );
+    left.chartTo = cut;
+    right.chartFrom = cut + skip;
+  }
+  return placed;
+}
+
+/**
+ * Slide one end of the chart to where it fits better, cutting wherever suits best.
+ *
+ * @param part Must reach the chart's start or its end.
+ */
+function movePart(
+  audio: AudioFeatures,
+  notes: Notes,
+  pieces: Piece[],
+  scale: number,
+  [from, to]: Part,
+  shift: number,
+): Piece[] {
+  const slide = (p: Piece): Piece => ({ ...p, anchors: p.anchors.map(([c, a]) => [c, a + shift]) });
+  const n = notes.time.length;
+  const early = from === 0;
+  const near = notes.time[Math.min(n - 1, Math.floor((early ? to : from) * n))];
+  // A quarter of the song either way: the part that gave it away is a round number.
+  const reach = (notes.time[n - 1] - notes.time[0]) / 4;
+  const k = pieces.findIndex((p) => near >= p.chartFrom && near < p.chartTo);
+  if (k < 0) return pieces;
+  const whole = pieces[k];
+  const offset = mapThroughAnchors(whole.anchors, near) - near * scale;
+  const { cut, skip } = locateJump(
+    audio,
+    notes,
+    scale,
+    Math.max(whole.chartFrom, near - reach),
+    Math.min(whole.chartTo, near + reach),
+    offset + (early ? shift : 0),
+    offset + (early ? 0 : shift),
+    0,
+  );
+  const left = { ...whole, chartTo: cut };
+  const right = { ...whole, chartFrom: cut + skip };
+  return early
+    ? [...pieces.slice(0, k).map(slide), slide(left), right, ...pieces.slice(k + 1)]
+    : [...pieces.slice(0, k), left, slide(right), ...pieces.slice(k + 1).map(slide)];
 }
 
 /**
@@ -669,6 +904,7 @@ export interface SyncReport {
    * bars away), relative to its own score. Low = the bar is a coin toss.
    */
   margin: number;
+  weakest: number;
   /** Chord agreement with the recording, or null when the MIDI is drums-only. */
   harmony: number | null;
   /** Typical timing wobble left between chart and recording, ms. */
@@ -728,6 +964,12 @@ function landing(
   return { rate, chance, skill: (rate - chance) / Math.max(0.05, 1 - chance) };
 }
 
+/** A stretch of the chart, as fractions of its notes. */
+type Part = readonly [number, number];
+const WHOLE: Part = [0, 1];
+/** A missed cut leaves everything on one side of it wrong, so look at either side. */
+const PARTS: Part[] = [[0, 0.25], [0, 0.5], [0, 0.75], [0.25, 1], [0.5, 1], [0.75, 1]];
+
 function meanScore(
   audio: AudioFeatures,
   notes: Notes,
@@ -735,16 +977,23 @@ function meanScore(
   warp: SyncWarp,
   times: Float64Array,
   shift: number,
+  [from, to]: Part = WHOLE,
 ): number {
   let sum = 0;
   let n = 0;
-  for (let i = 0; i < times.length; i++) {
+  const [first, end] = [Math.floor(from * times.length), Math.ceil(to * times.length)];
+  for (let i = first; i < end; i++) {
     if (Number.isNaN(times[i])) continue;
     sum += noteScore(audio, notes, i, times[i] + shift);
     n++;
   }
   const drums = n > 0 ? sum / n : 0;
-  return chroma ? drums + CHROMA_WEIGHT * harmonyAt(audio, chroma, warp, shift) : drums;
+  if (!chroma) return drums;
+  const range: [number, number] = [
+    from > 0 ? notes.time[first] : -Infinity,
+    to < 1 ? notes.time[end - 1] : Infinity,
+  ];
+  return drums + CHROMA_WEIGHT * harmonyAt(audio, chroma, warp, shift, range);
 }
 
 /** Average agreement between the MIDI's chords and the recording's, -1 to 1. */
@@ -753,18 +1002,98 @@ function harmonyAt(
   chroma: Float32Array,
   warp: SyncWarp,
   shift: number,
+  [from, to]: [number, number] = [-Infinity, Infinity],
 ): number {
   let sum = 0;
   let n = 0;
   for (let f = 0; f < chroma.length / 12; f++) {
     const at = f / CHART_CHROMA_FPS;
-    if (isSkipped(warp, at)) continue;
+    if (at < from || at > to || isSkipped(warp, at)) continue;
     const g = Math.round((mapThroughAnchors(warp.anchors, at) + shift) * audio.chromaFps - 1);
     if (g < 0 || g >= audio.chromaFrames) continue;
     for (let p = 0; p < 12; p++) sum += chroma[f * 12 + p] * audio.chroma[g * 12 + p];
     n++;
   }
   return n > 0 ? sum / n : 0;
+}
+
+/** When each chart note plays, in recording seconds. NaN for the ones left out. */
+function placed(chart: ChartNote[], warp: SyncWarp): Float64Array {
+  return Float64Array.from(chart, (n) =>
+    isSkipped(warp, n.time) ? NaN : mapThroughAnchors(warp.anchors, n.time),
+  );
+}
+
+/**
+ * How far this placement beats the best other one for a part of the chart, relative to
+ * its own score, and where that other one is. A negative lead means the part belongs there.
+ *
+ * The others are a few beats or bars away, plus exactly as far as the chart hangs off
+ * either end of the recording: that is where the other side of a missed cut would be.
+ */
+function leadOver(
+  audio: AudioFeatures,
+  notes: Notes,
+  chroma: Float32Array | null,
+  warp: SyncWarp,
+  times: Float64Array,
+  beatSec: number,
+  part: Part,
+): { lead: number; shift: number } {
+  const shifts = [1, 2, 3, 4, 6, 8, 12, 16, 32].flatMap((beats) => [-beats * beatSec, beats * beatSec]);
+  const playing = times.filter((t) => !Number.isNaN(t));
+  const before = -Math.min(0, playing[0] ?? 0);
+  const after = Math.max(0, (playing[playing.length - 1] ?? 0) - audio.durationSec);
+  for (const hanging of [before, after]) {
+    if (hanging < beatSec) continue;
+    // Only roughly known: the first and last notes aren't exactly at the ends.
+    for (let d = -2 * beatSec; d <= 2 * beatSec; d += 0.02) shifts.push(hanging + d, -hanging + d);
+  }
+  const own = meanScore(audio, notes, chroma, warp, times, 0, part);
+  let rival = { score: 0, shift: 0 };
+  for (const shift of shifts) {
+    for (const fine of [-0.02, 0, 0.02]) {
+      const score = meanScore(audio, notes, chroma, warp, times, shift + fine, part);
+      if (score > rival.score) rival = { score, shift: shift + fine };
+    }
+  }
+  return { lead: own > 0 ? (own - rival.score) / own : 0, shift: rival.shift };
+}
+
+/** Share of the chart that two syncs put within 50ms of the same moment. */
+function agreement(a: Float64Array, b: Float64Array): number {
+  let [same, either] = [0, 0];
+  for (let i = 0; i < a.length; i++) {
+    if (Number.isNaN(a[i]) && Number.isNaN(b[i])) continue;
+    either++;
+    if (Math.abs(a[i] - b[i]) <= 0.05) same++;
+  }
+  return either > 0 ? same / either : 0;
+}
+
+/** Does a synced chart leave the player idle while there is something going on? */
+export function leavesGaps(
+  chart: ChartNote[],
+  alignment: SongAlignment,
+  levels: Float32Array,
+): boolean {
+  const playing = chart
+    .filter((n) => !isSkipped(alignment.warp, n.time))
+    .map((n) => chartTimeToAudioTime(n.time, alignment))
+    .sort((a, b) => a - b);
+  return missingPassages(playing, levels).length > 0;
+}
+
+function missingPassage(times: Float64Array, levels: Float32Array): string | null {
+  const playing = [...times].filter((t) => !Number.isNaN(t)).sort((a, b) => a - b);
+  const empty = missingPassages(playing, levels);
+  if (empty.length === 0) return null;
+  const { from, to } = empty.reduce((a, b) => (b.to - b.from > a.to - a.from ? b : a));
+  const more = empty.length > 1 ? `, and ${empty.length - 1} more like it` : "";
+  return (
+    `The recording has drums from ${formatDuration(from)} to ${formatDuration(to)} that ` +
+    `aren't in the chart${more}.`
+  );
 }
 
 function verify(
@@ -775,25 +1104,25 @@ function verify(
   warp: SyncWarp,
   beatSec: number,
   spreadMs: number,
+  secondListen?: () => SyncWarp | null,
 ): SyncReport {
-  const times = Float64Array.from(chart, (n) =>
-    isSkipped(warp, n.time) ? NaN : mapThroughAnchors(warp.anchors, n.time),
-  );
+  const times = placed(chart, warp);
   const { rate, chance, skill } = landing(audio, chart, times, beatSec);
 
-  const own = meanScore(audio, notes, chroma, warp, times, 0);
-  let rival = 0;
-  for (const beats of [1, 2, 3, 4, 6, 8, 12, 16, 32]) {
-    for (const sign of [-1, 1]) {
-      for (const fine of [-0.02, 0, 0.02]) {
-        const s = meanScore(audio, notes, chroma, warp, times, sign * beats * beatSec + fine);
-        rival = Math.max(rival, s);
-      }
-    }
-  }
-  const margin = own > 0 ? (own - rival) / own : 0;
+  const lead = (part: Part): number =>
+    leadOver(audio, notes, chroma, warp, times, beatSec, part).lead;
+  const margin = lead(WHOLE);
+  const parts = PARTS.map(lead);
+  const weakest = Math.min(margin, ...parts);
 
   const harmony = chroma ? harmonyAt(audio, chroma, warp, 0) : null;
+
+  // A groove that repeats always has a close rival. But another listen that is wrong
+  // rarely picks the SAME wrong place, so landing together settles it.
+  const confirmed = (): boolean => {
+    const other = secondListen?.();
+    return !!other && agreement(times, placed(chart, other)) >= 0.9;
+  };
 
   // Two independent ways to be sure it's this song: the drums land far more often
   // than luck, or the MIDI's chords match the recording's. Either will do — a
@@ -807,17 +1136,26 @@ function verify(
         ? "The chart's drums don't line up with drum hits in this recording. The MIDI is " +
           "probably for a different song or a different version."
         : "The chart only loosely fits this recording. The MIDI may be for a different version.";
-  } else if (margin < 0.12) {
+  } else if ((margin < 0.12 || weakest < SHAKY) && !(margin >= 0.05 && confirmed())) {
     reason =
-      "The groove fits almost as well a beat or a bar away, so the starting point is a guess.";
+      margin < 0.12
+        ? "The groove fits almost as well a beat or a bar away, so the starting point is a guess."
+        : "Part of the chart fits almost as well somewhere else, so a section may be misplaced.";
   } else if (spreadMs > 30) {
     reason = "Parts of the song don't settle on a steady position.";
+  }
+  // Every note can land on a hit while a whole passage has none. Only the drums alone
+  // can show that: in a full mix it might just be the band playing without them.
+  if (rightSong && audio.drumsOnly) {
+    const missing = missingPassage(times, audio.levels);
+    if (missing) reason = reason ? `${reason} ${missing}` : missing;
   }
   return {
     trusted: reason === null,
     hitRate: rate,
     chanceRate: chance,
     margin,
+    weakest,
     harmony,
     spreadMs,
     reason,
@@ -926,6 +1264,8 @@ export function listenWithStem(mix: AudioFeatures, stem: AudioFeatures): AudioFe
   const lag = best.lag + (bend < 0 ? (0.5 * (a - c)) / bend : 0);
   return {
     ...mix,
+    levels: stem.levels,
+    drumsOnly: true,
     onset: stem.onset.map((env, k) =>
       Float32Array.from(mix.onset[k], (_, i) => sample(env, i + lag)),
     ),
@@ -945,11 +1285,16 @@ export interface SyncJob {
 
 /** Line a song up, by whichever method suits where its chart came from. */
 export function runSync(job: SyncJob): SongAlignment | null {
-  let audio = audioFeatures(job.mix);
-  if (job.drumStem) audio = listenWithStem(audio, audioFeatures(job.drumStem));
+  const mix = audioFeatures(job.mix);
+  const audio = job.drumStem ? listenWithStem(mix, audioFeatures(job.drumStem)) : mix;
 
   const search = (): SongAlignment | null => {
-    const found = autoSync(audio, job.chart, { bpm: job.bpm, pitched: job.hints.pitched });
+    const options = { bpm: job.bpm, pitched: job.hints.pitched };
+    // Not when the stem was no use: that would be asking the same question twice.
+    const secondListen = audio.drumsOnly
+      ? () => autoSync(mix, job.chart, options)?.warp ?? null
+      : undefined;
+    const found = autoSync(audio, job.chart, { ...options, secondListen });
     return found && toAlignment(found);
   };
   if (job.chartSource === "midi") return search();
@@ -986,6 +1331,23 @@ export interface AutoSyncOptions {
   /** The MIDI's non-drum notes. Harmony is what tells one bar from the next. */
   pitched?: PitchedNote[];
   bpm?: number | null;
+  /** Where the chart went when listening to something else: asked only when in doubt. */
+  secondListen?: () => SyncWarp | null;
+}
+
+/**
+ * The recording's tempo against the chart's. Measured inside each piece: from the first
+ * anchor to the last would count bars cut or left empty as if they had been played fast.
+ */
+function tempoOf(pieces: Piece[]): number | null {
+  let [chartSec, audioSec] = [0, 0];
+  for (const { anchors } of pieces) {
+    if (anchors.length < 2) continue;
+    const [first, last] = [anchors[0], anchors[anchors.length - 1]];
+    chartSec += last[0] - first[0];
+    audioSec += last[1] - first[1];
+  }
+  return chartSec > 0 ? audioSec / chartSec : null;
 }
 
 export function autoSync(
@@ -999,41 +1361,81 @@ export function autoSync(
 
   // 1. Coarse: which tempo ratio, roughly which offset?
   const coarse: Path[] = [];
-  const range = { minOffset: -45, maxOffset: 45 };
+  const last = notes.time[notes.time.length - 1];
+  // Far enough to reach the end of the recording: some songs hold the drums back for a
+  // minute, and a chart that starts at its first note has to be moved all that way.
+  const reach = (scale: number): Pick<SearchOptions, "minOffset" | "maxOffset"> => ({
+    minOffset: -45,
+    maxOffset: Math.max(45, audio.durationSec - last * scale + 5),
+  });
   for (let scale = 0.7; scale < 1.45; scale *= 1.015) {
-    coarse.push(
-      tracePath(audio, notes, chroma, { scale, windowSec: 6, hopSec: 3, stepFrames: 4, ...range }),
-    );
+    const o = { scale, windowSec: 6, hopSec: 3, stepFrames: 4, ...reach(scale) };
+    coarse.push(tracePath(audio, notes, observe(audio, notes, chroma, o), o));
   }
   coarse.sort((a, b) => b.total - a.total);
 
-  // 2. Medium: a finer grid around the best few, exact enough for refinement.
-  const tried: Path[] = [];
-  for (const c of coarse.slice(0, 3)) {
-    for (const k of [0.995, 1, 1.005]) {
-      const mid = c.offsets.slice().sort((a, b) => a - b);
-      tried.push(
-        tracePath(audio, notes, chroma, {
-          scale: c.scale * k,
-          windowSec: 5,
-          hopSec: 1.5,
-          stepFrames: 2,
-          minOffset: mid[0] - 3,
-          maxOffset: mid[mid.length - 1] + 3,
-        }),
-      );
+  // 2. Medium: a finer grid at the best few tempos. The WHOLE range again, because the
+  // rough pass blurs together bars that differ, and so misses cuts it should make.
+  const tempos: number[] = [];
+  for (const { scale } of coarse) {
+    if (tempos.every((t) => Math.abs(t / scale - 1) > 0.001)) tempos.push(scale);
+    if (tempos.length === 3) break;
+  }
+  const views = tempos.flatMap((tempo) =>
+    [0.995, 1, 1.005].map((k) => {
+      const scale = tempo * k;
+      const o = { scale, windowSec: 5, hopSec: 1.5, stepFrames: 2, ...reach(scale) };
+      return { o, seen: observe(audio, notes, chroma, o) };
+    }),
+  );
+  const beatSec = (scale: number): number => (options.bpm ? 60 / options.bpm : 0.5) * scale;
+
+  // 3. Fine: milliseconds. Only now are two placements comparable, because a tempo half
+  // a percent out hides how well one really fits.
+  const settle = (rough: Piece[], scale: number) => {
+    const close = rough.map((p) => refinePiece(audio, notes, p, 0.08, 6, 2));
+    const first = recut(audio, notes, close, scale);
+    const pieces = first.map((p) => refinePiece(audio, notes, p, 0.04, 5, 2));
+    const warp = toWarp(pieces);
+    const times = placed(chart, warp);
+    const fit = meanScore(audio, notes, chroma, warp, times, 0);
+    return { scale, first, pieces, warp, times, fit };
+  };
+  const search = (fromTheTop: boolean, cutSec = CUT_SEC) => {
+    const path = views
+      .map(({ o, seen }) => tracePath(audio, notes, seen, o, fromTheTop, cutSec))
+      .reduce((a, b) => (b.total > a.total ? b : a));
+    return settle(toPieces(audio, notes, path), path.scale);
+  };
+  const [anywhere, top] = [search(false), search(true)];
+  let best = top.fit >= anywhere.fit * (1 - FROM_THE_TOP) ? top : anywhere;
+
+  // 4. Repair. In a groove that repeats, one missed cut leaves everything on one side of
+  // it a bar or two out and still sounding plausible, too cheap a mistake for the search
+  // to notice. Asked about that side alone, though, the right place wins: so move it there.
+  const weakSpot = ({ warp, times, scale }: typeof best) =>
+    PARTS.map((part) => ({
+      part,
+      ...leadOver(audio, notes, chroma, warp, times, beatSec(scale), part),
+    })).reduce((a, b) => (b.lead < a.lead ? b : a));
+  let weak = weakSpot(best);
+  for (let round = 0; round < 3 && weak.lead < 0; round++) {
+    const moved = movePart(audio, notes, best.pieces, best.scale, weak.part, weak.shift);
+    const other = settle(moved, best.scale);
+    const otherWeak = weakSpot(other);
+    if (other.fit <= best.fit || otherWeak.lead <= weak.lead) break;
+    [best, weak] = [other, otherWeak];
+  }
+  // Still doubtful? Search again with cheaper cuts. They aren't cheap from the start
+  // because then a messy fill can buy one; a weak spot is better evidence than a fill.
+  if (weak.lead < SHAKY) {
+    for (const cheaper of [CUT_SEC / 2, CUT_SEC / 5]) {
+      const other = search(false, cheaper);
+      const otherWeak = weakSpot(other);
+      if (other.fit > best.fit && otherWeak.lead > weak.lead) [best, weak] = [other, otherWeak];
     }
   }
-  tried.sort((a, b) => b.total - a.total);
-
-  const path = tried[0];
-
-  const beatSec = (options.bpm ? 60 / options.bpm : 0.5) * path.scale;
-
-  // 3. Fine: milliseconds.
-  let pieces = toPieces(audio, notes, path);
-  pieces = pieces.map((p) => refinePiece(audio, notes, p, 0.08, 6, 2));
-  const settled = pieces.map((p) => refinePiece(audio, notes, p, 0.04, 5, 2));
+  const { scale, first: pieces, pieces: settled, warp } = best;
 
   // What the second pass still wanted to move is the wobble left over.
   const moves: number[] = [];
@@ -1045,10 +1447,15 @@ export function autoSync(
   moves.sort((a, b) => a - b);
   const spreadMs = moves.length ? moves[Math.floor(moves.length * 0.9)] : 0;
 
-  const warp = toWarp(settled);
-  const report = verify(audio, notes, chart, chroma, warp, beatSec, spreadMs);
-  const [first, lastA] = [warp.anchors[0], warp.anchors[warp.anchors.length - 1]];
-  const tempoScale =
-    warp.anchors.length > 1 ? (lastA[1] - first[1]) / (lastA[0] - first[0]) : path.scale;
-  return { warp, report, tempoScale };
+  const report = verify(
+    audio,
+    notes,
+    chart,
+    chroma,
+    warp,
+    beatSec(scale),
+    spreadMs,
+    options.secondListen,
+  );
+  return { warp, report, tempoScale: tempoOf(settled) ?? scale };
 }

@@ -8,8 +8,10 @@
  */
 
 import type { SongAlignment, SongMeta } from "../../shared/types.js";
-import type { SyncJob } from "./autosync.js";
+import { leavesGaps, type SyncJob } from "./autosync.js";
+import { ANALYSIS_SAMPLE_RATE } from "./alignment.js";
 import { loadMono, mixStems, uploadMix } from "./audio.js";
+import { loudness } from "./coverage.js";
 
 type OnStage = (stage: string) => void;
 
@@ -35,17 +37,19 @@ export async function alignSong(
     song = await songs.adoptMix(song.id);
   }
   onStage("lining up the chart…");
-  const alignment = await findAlignment(song);
+  const { alignment, gaps } = await findAlignment(song);
 
-  // Not sure? Take the band away and listen again. It costs a minute, so only when
-  // needed. Measured: settles half of the unsure songs (scripts/eval/README.md).
+  // Not sure, or is there a stretch with nothing to play? Take the band away and listen
+  // again: that shows whether the chart is missing drums or there are none. It costs a
+  // minute, so only when needed.
   // Generated charts are left out: they come with a stem, or there's no separator.
-  const unsure = alignment !== null && !alignment.check?.trusted;
+  const unsure = alignment !== null && (gaps || !alignment.check?.trusted);
   if (unsure && !song.analysisAudioFile && song.chartSource !== "transcribed") {
     const withDrums = await isolateDrums(song, onStage);
     if (withDrums) {
       onStage("lining up the chart again…");
-      return { song: withDrums, alignment: (await findAlignment(withDrums)) ?? alignment };
+      const again = await findAlignment(withDrums);
+      return { song: withDrums, alignment: again.alignment ?? alignment };
     }
   }
   return { song, alignment };
@@ -65,7 +69,9 @@ async function isolateDrums(song: SongMeta, onStage: OnStage): Promise<SongMeta 
   }
 }
 
-async function findAlignment(song: SongMeta): Promise<SongAlignment | null> {
+async function findAlignment(
+  song: SongMeta,
+): Promise<{ alignment: SongAlignment | null; gaps: boolean }> {
   const { songs } = window.drumTrainer;
   const [{ chart }, hints] = await Promise.all([songs.get(song.id), songs.getSyncHints(song.id)]);
   const mix = await loadMono(song, song.audioFile);
@@ -74,7 +80,9 @@ async function findAlignment(song: SongMeta): Promise<SongAlignment | null> {
     ? await loadMono(song, song.analysisAudioFile).catch(() => null)
     : null;
   const { bpm, chartSource } = song;
-  return runInWorker({ mix, drumStem, chart, hints, bpm, chartSource });
+  const levels = loudness(drumStem ?? mix, ANALYSIS_SAMPLE_RATE);
+  const alignment = await runInWorker({ mix, drumStem, chart, hints, bpm, chartSource });
+  return { alignment, gaps: alignment !== null && leavesGaps(chart, alignment, levels) };
 }
 
 function runInWorker(job: SyncJob): Promise<SongAlignment | null> {

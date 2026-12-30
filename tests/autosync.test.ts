@@ -20,6 +20,8 @@ import {
   audioFeatures,
   autoSync,
   checkInPlace,
+  runSync,
+  type SyncJob,
   toAlignment,
   toWarp,
 } from "../src/renderer/lib/autosync.js";
@@ -150,6 +152,48 @@ describe("autoSync", () => {
     expect(well.length / heard.drums.length).toBeGreaterThan(0.95);
   });
 
+  it("finds drums that wait a minute to come in", { timeout: 30_000 }, () => {
+    // The chart starts at its first note, so it has to be moved all that way.
+    const audio = audioFeatures(render(song, (t) => t + 70, 152));
+    const r = autoSync(audio, song.drums, { bpm: 120, pitched: song.chords })!;
+    const map = (t: number) => mapThroughAnchors(r.warp.anchors, t);
+    expect(medianErrorMs(song.drums, map, (t) => t + 70)).toBeLessThan(15);
+  });
+
+  it("leaves a passage the chart doesn't have empty, and carries on after it", { timeout: 30_000 }, () => {
+    // The recording plays 6 bars the chart left out. Everything after them must still
+    // land, and the tempo it reports must be the song's, not stretched across the gap.
+    const from = 18 * BAR;
+    const to = 24 * BAR;
+    const chart = {
+      drums: song.drums
+        .filter((n) => n.time < from || n.time >= to)
+        .map((n) => (n.time < from ? n : { ...n, time: n.time - (to - from) })),
+      chords: song.chords
+        .filter(([a]) => a < from || a >= to)
+        .map(([a, b, p]): PitchedNote => (a < from ? [a, b, p] : [a - (to - from), b - (to - from), p])),
+    };
+    const at = (t: number) => (t < from ? t : t + (to - from)) + 2;
+    const audio = audioFeatures(render(song, (t) => t + 2, 84));
+    const r = autoSync(audio, chart.drums, { bpm: 120, pitched: chart.chords })!;
+    const map = (t: number) => mapThroughAnchors(r.warp.anchors, t);
+    const well = chart.drums.filter((n) => Math.abs(map(n.time) - at(n.time)) < 0.03);
+    expect(well.length / chart.drums.length).toBeGreaterThan(0.95);
+    expect(r.tempoScale).toBeCloseTo(1, 2);
+  });
+
+  it("puts a chart shorter than the recording at the start, not adrift in it", { timeout: 30_000 }, () => {
+    // The same eight bars five times over: by ear or by number, it fits anywhere.
+    const loop = makeSong(5, 8);
+    const repeat = (times: number): ChartNote[] =>
+      Array.from({ length: times }, (_, k) =>
+        loop.drums.map((n) => ({ ...n, time: n.time + k * 8 * BAR })),
+      ).flat();
+    const audio = audioFeatures(render({ drums: repeat(5), chords: [] }, (t) => t + 1, 83));
+    const r = autoSync(audio, repeat(3), { bpm: 120 })!;
+    expect(mapThroughAnchors(r.warp.anchors, 0)).toBeCloseTo(1, 1);
+  });
+
   it("does not trust a chart for a different song", { timeout: 30_000 }, () => {
     const other = makeSong(77);
     const audio = audioFeatures(render(other, (t) => t * 1.07 + 3, 90));
@@ -179,6 +223,32 @@ describe("autoSync", () => {
   it("declines to guess from almost nothing", () => {
     const audio = audioFeatures(new Float32Array(SR * 10));
     expect(autoSync(audio, song.drums.slice(0, 5))).toBeNull();
+  });
+});
+
+describe("runSync", () => {
+  const song = makeSong(1);
+  const job = (chart: ChartNote[], drumStem: Float32Array | null): SyncJob => ({
+    mix: render(song, (t) => t + 1, 83),
+    drumStem,
+    chart,
+    hints: { pitched: song.chords, delaysMs: [] },
+    bpm: 120,
+    chartSource: "midi",
+  });
+  const drumsAlone = render({ ...song, chords: [] }, (t) => t + 1, 83);
+
+  it("doubts a chart that stops while the drummer plays on", { timeout: 30_000 }, () => {
+    // Every note it does have lands perfectly, which is why the hit rate can't tell.
+    const short = song.drums.filter((n) => n.time < 30 * BAR);
+    const { check } = runSync(job(short, drumsAlone))!;
+    expect(check!.hitRate).toBeGreaterThan(0.95);
+    expect(check!.trusted).toBe(false);
+    expect(check!.reason).toMatch(/drums from 1:0\d to 1:2\d that aren't in the chart/);
+  });
+
+  it("doesn't doubt a chart that covers the drums", { timeout: 30_000 }, () => {
+    expect(runSync(job(song.drums, drumsAlone))!.check!.trusted).toBe(true);
   });
 });
 

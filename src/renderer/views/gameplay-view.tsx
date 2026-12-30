@@ -232,7 +232,7 @@ function GameplayCanvas({ song, difficulty }: { song: SongWithChart; difficulty:
         `“${song.name}” hasn't been synced, so the chart may not line up with the audio. Judging will look wrong — sync it from the Library first.`,
       );
     } else if (song.alignment.check && !song.alignment.check.trusted) {
-      toast.error(`“${song.name}” may not be lined up right. ${song.alignment.check.reason ?? ""}`);
+      toast.error(`“${song.name}” needs a listen in Sync. ${song.alignment.check.reason ?? ""}`);
     }
   }, [song.alignment, song.name, toast]);
 

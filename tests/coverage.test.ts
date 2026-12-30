@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { emptyStretches, LEVEL_SEC, loudness } from "../src/renderer/lib/coverage.js";
+import { emptyStretches, LEVEL_SEC, loudness, missingPassages } from "../src/renderer/lib/coverage.js";
 
 /** Half-second loudness for a recording that is loud except in the given ranges. */
 const recording = (seconds: number, quiet: [number, number][] = [], bleed = 0): Float32Array =>
@@ -43,6 +43,13 @@ describe("emptyStretches", () => {
     expect(emptyStretches([], new Float32Array(200))).toEqual([]);
     expect(emptyStretches([], new Float32Array(0))).toEqual([]);
     expect(emptyStretches([], recording(100))).toEqual([{ from: 0, to: 100 }]);
+  });
+});
+
+describe("missingPassages", () => {
+  it("lets a short outro go, but not a missing verse", () => {
+    expect(missingPassages(notes(0, 93), recording(100))).toEqual([]);
+    expect(missingPassages([...notes(0, 40), ...notes(60, 100)], recording(100))).toHaveLength(1);
   });
 });
 
