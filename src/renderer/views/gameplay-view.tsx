@@ -229,7 +229,9 @@ function GameplayCanvas({ song, difficulty }: { song: SongWithChart; difficulty:
       const currentTime = audioRef.current?.currentTime ?? 0;
 
       if (phase === "playing") {
-        const missed = judgeRef.current.sweep(currentTime * 1000);
+        // On the same corrected clock as the hits. Without that, a kit with a 60ms offset
+        // loses the last 60ms of "late" to misses called before the hit has arrived.
+        const missed = judgeRef.current.sweep(currentTime * 1000 - latencyOffsetMs);
         for (const note of missed) {
           overallRef.current.miss += 1;
           perDrumRef.current[note.drumType].miss += 1;
@@ -251,7 +253,7 @@ function GameplayCanvas({ song, difficulty }: { song: SongWithChart; difficulty:
 
     frameRef.current = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frameRef.current);
-  }, [phase, syncDisplay]);
+  }, [phase, latencyOffsetMs, syncDisplay]);
 
   const finish = useCallback(async () => {
     if (endedRef.current) return;
