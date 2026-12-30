@@ -54,6 +54,17 @@ as below: agreement of the chart's kicks and snares with the drum model's, withi
 - The small lag correction earns its place: R U Mine? goes from 83 to 94 with its 28ms.
 - **These charts are the best truth we have:** made by people, for that exact recording.
 
+### Finding the beat from the notes: `npm run eval:beats -- <folder of .sng>`
+
+Practice cuts loops on bars. Game charts and most MIDIs say where those are; guessed charts
+and songs added before 2026-12-30 don't, so `findBeats` works it out. Scored against the same
+19 charts' own beats: **beat right on 15, bar line on 12**. Two of the 15 count half as fast.
+The misses are 505, Dancing Mad, Killing in the Name and Know Your Enemy.
+
+Trying six tempos and keeping the one whose quarter-beats the notes fall on took the beat from
+11 to 15: spacing alone mistakes three eighths for a beat. The bar line stays a guess, so
+Practice has a button to move it.
+
 ### A full-band MIDI (Bohemian Rhapsody, 2026-12-30)
 
 The only original one tried so far, on the "Official Video Remastered" audio. Agreement 60%.
