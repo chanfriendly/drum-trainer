@@ -243,7 +243,7 @@ export function LibraryView() {
                 <SortHeader by="album" sort={sort} onSort={sortBy} className="w-[19%]">
                   Album
                 </SortHeader>
-                <SortHeader by="added" sort={sort} onSort={sortBy} className="w-60">
+                <SortHeader by="added" sort={sort} onSort={sortBy} className="w-80">
                   Date added
                 </SortHeader>
               </tr>
@@ -457,12 +457,12 @@ function SongRow({
             <SlidersHorizontalIcon className="size-4" />
           </Button>
           <Button
-            variant="ghost"
             onClick={onPractice}
             aria-label={`Practice ${song.name}`}
-            title="Practice one part at a time"
+            title="Loop one part, slowed down, with the drums you choose"
           >
             <RepeatIcon className="size-4" />
+            Practice
           </Button>
           <Button variant="accent" onClick={onPlay}>
             <PlayIcon className="size-4" />

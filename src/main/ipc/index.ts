@@ -66,6 +66,11 @@ function asPairs(value: unknown, field: string): [number, number][] {
   });
 }
 
+function asNumbers(value: unknown, field: string): number[] {
+  if (!Array.isArray(value)) throw new Error(`Expected a list for "${field}".`);
+  return value.map((v) => asNumber(v, field));
+}
+
 function asWarp(value: unknown): SyncWarp {
   const warp = asRecord(value);
   return { anchors: asPairs(warp.anchors, "anchors"), skip: asPairs(warp.skip, "skip") };
@@ -223,6 +228,17 @@ export function registerHandlers(): void {
       };
     });
     return library.setChart(asString(obj.id, "id"), chart);
+  });
+
+  ipcMain.handle("songs:setStructure", (_event, arg: unknown) => {
+    const obj = asRecord(arg);
+    const structure = asRecord(obj.structure);
+    return library.setStructure(asString(obj.id, "id"), {
+      beats: asNumbers(structure.beats, "beats"),
+      bars: asNumbers(structure.bars, "bars"),
+      sections: [], // a guess never has names
+      guessed: true,
+    });
   });
 
   ipcMain.handle("songs:restoreChart", (_event, arg: unknown) =>

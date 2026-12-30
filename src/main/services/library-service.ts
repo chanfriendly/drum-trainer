@@ -211,7 +211,7 @@ export async function importSong(input: ImportSongInput): Promise<ImportResult> 
   const twin = await findTwin(input, chart);
   if (twin) {
     // Nothing to add but what the first import may not have known.
-    const { id, chart: twinChart, structure: _structure, ...rest } = twin;
+    const { id, chart: twinChart, structure: twinStructure, ...rest } = twin;
     if (isDrums.includes(true) && isDrums.includes(false) && !rest.backingAudioFile) {
       await writeAudio(getSongDir(id));
       rest.pendingStems = files;
@@ -219,7 +219,7 @@ export async function importSong(input: ImportSongInput): Promise<ImportResult> 
     const coverFile = (source.cover && (await saveCover(getSongDir(id), source.cover))) ?? twin.coverFile;
     const details = source.details ? { ...source.details, name: songLabel(source.details) } : {};
     const song = { ...rest, id, ...details, coverFile };
-    await writeSong({ ...song, chart: twinChart, structure });
+    await writeSong({ ...song, chart: twinChart, structure: structure ?? twinStructure });
     logger.info("library", "Already imported", { id, name: song.name });
     return { song, warnings: [], alreadyHere: true };
   }
@@ -424,6 +424,13 @@ async function readOriginalChart(song: SongWithChart): Promise<ChartNote[] | nul
   } catch {
     return null;
   }
+}
+
+/** Save where the bars start, once the player has corrected the app's guess. */
+export async function setStructure(id: string, structure: SongStructure): Promise<void> {
+  const song = await readSong(id);
+  if (!song) throw new Error(`Song not found: ${id}`);
+  await writeSong({ ...song, structure });
 }
 
 /** Save the player's fixes. The first one sets the original aside, so all can be undone. */

@@ -94,6 +94,8 @@ export interface SongStructure {
   /** Which of `beats` start a bar, as indexes. */
   bars: number[];
   sections: SongSection[];
+  /** Worked out by the app and corrected by the player, not read from a chart. */
+  guessed?: boolean;
 }
 
 /** What an automatic sync found when it checked its own answer. */

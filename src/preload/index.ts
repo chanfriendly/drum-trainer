@@ -24,6 +24,7 @@ import type {
   SongAlignment,
   SongMeta,
   SongResult,
+  SongStructure,
   SongWithChart,
   SyncHints,
   TranscriptionResult,
@@ -69,6 +70,9 @@ const api = {
     /** Save notes the player fixed. The original is kept; restoreChart goes back to it. */
     setChart: (id: string, chart: ChartNote[]): Promise<SongMeta> =>
       ipcRenderer.invoke("songs:setChart", { id, chart }),
+    /** Save corrected bar lines, for songs whose chart never said. */
+    setStructure: (id: string, structure: SongStructure): Promise<void> =>
+      ipcRenderer.invoke("songs:setStructure", { id, structure }),
     restoreChart: (id: string): Promise<SongMeta> => ipcRenderer.invoke("songs:restoreChart", id),
     /** Is the offline transcription toolchain installed on this machine? */
     canTranscribe: (): Promise<boolean> => ipcRenderer.invoke("songs:canTranscribe"),

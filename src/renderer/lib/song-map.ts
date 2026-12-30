@@ -6,8 +6,13 @@
  * before this was kept) the beat is worked out from the notes.
  */
 
-import type { DrumType, SongWithChart } from "../../shared/types.js";
-import { chartTimeToAudioTime, isSkipped } from "./alignment.js";
+import type {
+  DrumType,
+  SongAlignment,
+  SongStructure,
+  SongWithChart,
+} from "../../shared/types.js";
+import { audioTimeToChartTime, chartTimeToAudioTime, isSkipped } from "./alignment.js";
 import type { PlayNote } from "./play-notes.js";
 
 export interface Beats {
@@ -27,6 +32,8 @@ export interface Piece {
 
 export interface SongMap extends Beats {
   pieces: Piece[];
+  /** The bar line is this app's own guess, so the player gets a way to correct it. */
+  guessed: boolean;
 }
 
 /** Longer than this is too much to hold in your head while drilling it. */
@@ -50,15 +57,31 @@ export function mapSong(
     }
     // A game chart was drawn on its beats. A MIDI may have been recorded with no regard
     // for the tempo it declares.
-    if (song.chartSource === "package" || beatsFit(kept.beats, notes)) {
+    if (song.chartSource === "package" || structure.guessed || beatsFit(kept.beats, notes)) {
       const named = structure.sections
         .filter((s) => !isSkipped(alignment.warp, s.time))
         .map((s) => ({ name: s.name, from: chartTimeToAudioTime(s.time, alignment) }));
-      return { ...kept, pieces: cutPieces(kept, named, notes) };
+      return { ...kept, pieces: cutPieces(kept, named, notes), guessed: structure.guessed === true };
     }
   }
   const found = findBeats(notes);
-  return { ...found, pieces: cutPieces(found, [], notes) };
+  return { ...found, pieces: cutPieces(found, [], notes), guessed: true };
+}
+
+/**
+ * The same beats with every bar starting one beat later, to save with the song.
+ *
+ * The beat is right far more often than the "one": of 19 songs with exact charts, 15
+ * against 12. And only the player can hear which is which.
+ */
+export function shiftBars({ beats, bars }: Beats, alignment: SongAlignment): SongStructure {
+  const first = ((bars[0] ?? 0) + 1) % 4;
+  return {
+    beats: beats.map((t) => audioTimeToChartTime(t, alignment)),
+    bars: beats.flatMap((_, i) => (i % 4 === first ? [i] : [])),
+    sections: [],
+    guessed: true,
+  };
 }
 
 /** Split into pieces of at most eight bars, on section starts where there are names. */

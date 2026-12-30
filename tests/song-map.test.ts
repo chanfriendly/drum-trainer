@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { findBeats, mapSong, notesIn } from "../src/renderer/lib/song-map.js";
+import { findBeats, mapSong, notesIn, shiftBars } from "../src/renderer/lib/song-map.js";
 import type { PlayNote } from "../src/renderer/lib/play-notes.js";
 import type { SongAlignment, SongStructure } from "../src/shared/types.js";
 
@@ -77,6 +77,22 @@ describe("mapSong", () => {
     const song = { structure: grid(60, 0.37), alignment: inPlace, chartSource: "midi" as const };
     const { beats } = mapSong(song, rock(24, () => 0.6));
     expect(beats[10] - beats[9]).toBeCloseTo(0.6, 1);
+  });
+
+  it("lets the player move a guessed bar line, and keeps it", () => {
+    const alignment = { ...inPlace, offsetMs: 700, tempoScale: 1.01 };
+    const song = { structure: null, alignment, chartSource: "transcribed" as const };
+    const notes = rock(16, () => 0.6, 2);
+    const before = mapSong(song, notes);
+    expect(before.guessed).toBe(true);
+    let after = before;
+    for (let i = 0; i < 4; i++) {
+      after = mapSong({ ...song, structure: shiftBars(after, alignment) }, notes);
+      if (i === 0) expect(after.pieces[1].from).toBeCloseTo(before.pieces[1].from + 0.6, 1);
+    }
+    expect(after.guessed).toBe(true);
+    expect(after.pieces.map((p) => p.name)).toEqual(before.pieces.map((p) => p.name));
+    expect(after.pieces[1].from).toBeCloseTo(before.pieces[1].from, 2);
   });
 
   it("leaves out pieces with nothing to play", () => {

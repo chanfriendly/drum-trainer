@@ -38,6 +38,7 @@ import { buildPlayNotes } from "../lib/play-notes.js";
 import { loadSettings } from "../lib/settings.js";
 import { mapSong } from "../lib/song-map.js";
 import { useKit } from "../lib/use-kit.js";
+import { useSyncWarning } from "../lib/use-sync-warning.js";
 import { byPiece } from "../lib/weak-spots.js";
 
 function buildPerDrum(): Record<DrumType, JudgmentBreakdown> {
@@ -137,17 +138,7 @@ function GameplayCanvas({ song, difficulty }: { song: SongWithChart; difficulty:
     return judgeRef.current.notes.length;
   }, [song.chart, song.alignment, midiMapping, difficulty, hitWindows]);
 
-  // ── Warn if this song was never synced ──────────────────────────────
-  useEffect(() => {
-    if (song.alignment.source === "none") {
-      toast.error(
-        `“${song.name}” hasn't been synced, so the chart may not line up with the audio. Judging will look wrong — sync it from the Library first.`,
-      );
-    } else if (song.alignment.check && !song.alignment.check.trusted) {
-      toast.error(`“${song.name}” needs a listen in Sync. ${song.alignment.check.reason ?? ""}`);
-    }
-  }, [song.alignment, song.name, toast]);
-
+  useSyncWarning(song);
   useKit(selectedDeviceIndex);
 
   // ── Countdown ───────────────────────────────────────────────────────

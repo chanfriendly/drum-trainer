@@ -43,8 +43,9 @@ import { Judge } from "../lib/judge.js";
 import { buildPlayNotes, type PlayNote } from "../lib/play-notes.js";
 import { planLoop, toLoopTime } from "../lib/practice-loop.js";
 import { loadSettings } from "../lib/settings.js";
-import { mapSong, notesIn, type Piece } from "../lib/song-map.js";
+import { mapSong, notesIn, shiftBars, type Piece } from "../lib/song-map.js";
 import { useKit } from "../lib/use-kit.js";
+import { useSyncWarning } from "../lib/use-sync-warning.js";
 import { usePracticeLoop, type Music } from "../lib/use-practice-loop.js";
 import { weakest } from "../lib/weak-spots.js";
 
@@ -119,6 +120,7 @@ function Practice({
   const toast = useToast();
   const { midiMapping, hitWindows, latencyOffsetMs, selectedDeviceIndex } = useRef(loadSettings()).current;
   useKit(selectedDeviceIndex);
+  useSyncWarning(opened);
 
   // ── The song ────────────────────────────────────────────────────────
   const [song, setSong] = useState(opened);
@@ -132,9 +134,14 @@ function Practice({
     [all, difficulty],
   );
   // From the chart as it was opened: fixing a note must not move the bars about.
+  const [structure, setStructure] = useState(opened.structure);
   const map = useMemo(
-    () => mapSong(opened, buildPlayNotes(opened.chart, midiMapping, opened.alignment)),
-    [opened, midiMapping],
+    () =>
+      mapSong(
+        { ...opened, structure },
+        buildPlayNotes(opened.chart, midiMapping, opened.alignment),
+      ),
+    [opened, structure, midiMapping],
   );
   const sound = useQuery({
     queryKey: ["practice-audio", song.id, song.audioFile, song.backingAudioFile, song.analysisAudioFile],
@@ -394,6 +401,19 @@ function Practice({
     if (piece) setRange({ from: piece.from, to: piece.to });
   };
   const following = map.pieces.find((p) => p.from > range.to - 0.1);
+  const shiftByABeat = (): void => {
+    const shifted = shiftBars(map, opened.alignment);
+    setStructure(shifted);
+    // Take the loop along: same length, one beat later.
+    const later = (t: number): number => {
+      const i = map.beats.findIndex((b) => b > t - 0.05);
+      return map.beats[i + 1] ?? t;
+    };
+    setRange({ from: later(range.from), to: later(range.to) });
+    window.drumTrainer.songs
+      .setStructure(song.id, shifted)
+      .catch((error: Error) => toast.error(`Couldn't save that: ${error.message}`));
+  };
   const keys = useRef<(e: KeyboardEvent) => void>(() => undefined);
   keys.current = (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -501,9 +521,20 @@ function Practice({
           >
             <ChevronRightIcon className="size-4" />
           </Button>
+          <span className="flex-1" />
+          {map.guessed && (
+            <Button
+              variant="ghost"
+              className="text-text-muted"
+              title="This song's chart doesn't say where its bars start, so the app guessed. If the count-in sounds off, press until it's right. It's remembered."
+              onClick={shiftByABeat}
+            >
+              Bars start a beat later
+            </Button>
+          )}
           <Button
             variant="ghost"
-            className="ml-auto text-text-muted"
+            className="text-text-muted"
             disabled={!following}
             onClick={() => following && setRange({ from: range.from, to: following.to })}
           >
