@@ -7,7 +7,8 @@ real time.
 
 **What it is not:** it does not chart from audio unless the player asks (critical
 rule 2), it has no light mode, and it is not a general MIDI editor
-or a DAW. It is a single-user, local-only practice tool.
+or a DAW (Practice can add or remove single hits, to put a wrong chart right; that is
+all). It is a single-user, local-only practice tool.
 
 Deeper context: `PROGRESS.md` (current state — read first), `CHANGELOG.md`
 (what was decided and why), `scripts/eval/README.md` (drum-transcription
@@ -24,6 +25,7 @@ npm run test:fixtures    # decode test audio to PCM (needs ffmpeg; test-only)
 npm run test:transcribe  # end-to-end pipeline tripwire (needs .venv-adt; ~30s)
 npm run eval:songs -- D  # score generated charts against human ones in folder D
 npm run eval:sync -- D S # score automatic sync on folder D with seed S (~3 min; see its header)
+npm run eval:beats -- D  # score beat finding on a folder of .sng files (seconds)
 npm run build            # type-check + compile main/preload/renderer to out/
 npm run dist:mac         # build + package an unsigned .dmg into release/
 ```
@@ -134,7 +136,9 @@ src/
       library-service.ts    # import (copy audio + parse chart + difficulty), list, get, delete
       chart.ts, game-chart.ts, sng.ts   # parsers: MIDI, .chart/game .mid, .sng
       details.ts            # artist, title, album, cover: from tags, else the file name
+      structure.ts          # beats, bars and section names, from a chart's tempo map
       results-service.ts    # per-song history JSON, newest first
+      practice-service.ts   # fastest clean speed per passage
     protocol/
       song-audio.ts         # song-audio:// — streams audio (Range); takes a POST of a finished stem mix
   shared/                   # imported by BOTH main and renderer — keep it pure
@@ -152,9 +156,19 @@ src/
       add-songs.tsx         # the one "Add songs" flow; lives above the router, queues
       sort-songs.ts         # Library order
       play-notes.ts         # which notes the player is asked to hit
+      judge.ts, highway.ts  # judging and the lanes, shared by Play and Practice
+      song-map.ts           # a song's bars and parts in the recording's time; finds the beat if need be
+      practice-loop.ts      # one practice loop as finished audio (made in practice.worker.ts)
+      stretch.ts            # slowing down without changing pitch or moving a drum hit
+      backing.ts            # the recording minus its drum stem
+      drum-voices.ts        # the app's own drum sounds
+      use-practice-loop.ts  # plays loops through an <audio> element
+      coach.ts              # after each time through: again, faster or easier; Wait for me
+      fix-notes.ts          # adding and removing hits by hand
+      weak-spots.ts         # which parts of a run to go back to
       drums.ts, settings.ts, audio.ts
-    components/ui/          # local Tailwind components (replaces the Glaze design system)
-    views/                  # library, gameplay, results, settings, calibration
+    components/             # ui.tsx (buttons, dialogs, toasts), song-strip.tsx, note-grid.tsx
+    views/                  # library, gameplay, practice, results, sync, settings, calibration
     router.tsx              # MEMORY history — no URL bar exists, so a URL is pure overhead
 ```
 
@@ -182,6 +196,11 @@ first paint flashes light.
 | `songs:delete` | invoke | `(id)` → `{ok}` |
 | `songs:setAlignment` | invoke | `({id, alignment})` → `SongMeta` |
 | `songs:setAnalysisAudio` | invoke | `({id, path \| null})` → `SongMeta` |
+| `songs:setChart` | invoke | `({id, chart})` → `SongMeta` (the original is kept) |
+| `songs:restoreChart` | invoke | `(id)` → `SongMeta` |
+| `songs:setStructure` | invoke | `({id, structure})` (bar lines the player corrected) |
+| `practice:list` | invoke | `(songId)` → `PracticeMark[]` |
+| `practice:save` | invoke | `({songId, mark})` → `PracticeMark[]` |
 | `songs:canTranscribe` | invoke | → `boolean` (is the Python toolchain present) |
 | `songs:transcribeFromAudio` | invoke | `({audioPaths, drumStemPath})` → `TranscriptionResult` |
 | `songs:separateDrums` | invoke | `(id)` → `SongMeta` (its drums attached for sync) |
@@ -194,11 +213,14 @@ first paint flashes light.
 
 Audio is **not** on this list deliberately — it is served over
 `song-audio://audio?id=<id>&file=<name>`. Audio bytes never cross IPC. The one
-upload, a mixed-down `audio.wav`, is a POST to the same URL.
+uploads, a mixed-down `audio.wav` and `backing.wav` (the same without the drums), are
+POSTs to the same URL.
 
 **Storage.** Main process, under `app.getPath("userData")`:
 `songs/<id>/` holds the copied audio file, `song.json` (metadata +
-`chart: {time, midiNote, velocity}[]`), `results.json` (`SongResult[]`,
+`chart: {time, midiNote, velocity}[]`, and `structure`: beats and sections, or null),
+`practice.json` (fastest clean speed per passage), `chart-original.json` (once the player
+has fixed notes), `backing.wav` (the band without drums, if they came apart), `results.json` (`SongResult[]`,
 newest first), `cover.jpg` (shrunk album art, if any), `sync-hints.json` (the MIDI's non-drum notes and a game chart's
 declared delays, read only by sync), and optionally `analysis.<ext>` — an isolated drum stem that
 only Sync's estimator reads (playback always uses the main audio). Renderer, in `localStorage` under `drumTrainer.settings`:
@@ -243,6 +265,18 @@ spent). A wrong "ready" costs the player far more than an unneeded "check".
 **Charts made for a recording are not searched for.** `chartSource: "package"` and
 `"transcribed"` are already in the audio's time, so sync starts at offset 0 and only
 corrects small lags. Searching moved correct generated charts to wrong beats.
+
+**A practice loop is one finished audio file, and nothing in it is live.** Speed, count-in,
+click and the drums the app plays are all rendered into it first. That is what keeps the
+audio element the only clock: `currentTime` is real time at any speed, so hit windows and
+`latencyOffsetMs` are never scaled. Don't "simplify" this with `playbackRate` or drums
+triggered from a timer. Hit times still convert once, in `toLoopTime`.
+
+**Practice never writes a result.** A loop at 60% is not an attempt at the song. It keeps
+only `PracticeMark`s. Results feed Practice (`pieces` → "Work on these"), not the reverse.
+
+**A fixed chart keeps its original**, and an imported song is recognised by the original, so
+fixing notes never makes the next import a duplicate.
 
 **`@julusian/midi` must stay externalized** in `electron.vite.config.ts` and
 listed in electron-builder's `files`/`asarUnpack`. It resolves its prebuilt

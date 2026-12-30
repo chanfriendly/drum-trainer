@@ -72,8 +72,15 @@ columns with covers, and imports survive leaving the screen. Checked in the pack
 COPY of the real library (46 songs): details added to all, 19 files dropped twice made no
 duplicates, sorting kept after a restart. 202 tests. Build: `release/library-columns/`.
 
-**Not verified:** a real kit; how any sync SOUNDS; the newest build on the real library.
-The separator itself ran on all 55 test songs.
+**Practice, 2026-12-30.** Loop, slow down, build up, wait, fix notes, and results that say
+what to work on. README has the player's view, CHANGELOG the reasons. Checked in the packaged
+app on the library copy with simulated MIDI: on-time hits read on time at 70 and 80% and pass
+at 50%, hits sent 60ms early read 58-60ms early, it sped up and eased off as designed, all 43 songs open,
+re-adding the 19 `.sng` files took 29s and changed no song's sync. Fixed notes undo and
+restore exactly. 243 tests. Build: `release/practice/`. Commits are local, not pushed.
+
+**Not verified:** a real kit, above all in Practice; how any sync or slowed loop SOUNDS; the
+newest build on the real library. The separator itself ran on all 55 test songs.
 
 ### Read this before touching timing or imports
 
@@ -286,11 +293,15 @@ Don't merge that branch; it would bring back a second sync engine.
 
 Prioritised. The top item is the real project now.
 
-1. **Line up and listen again (needs the player).** Open
-   `release/library-columns/mac-arm64/Drum Trainer.app`, which uses the real library. Songs
+1. **Try Practice, then line up and listen again (needs the player).** Open
+   `release/practice/mac-arm64/Drum Trainer.app`, which uses the real library. Songs
    already saved keep their old sync until **Line it up** is pressed on their Sync screen.
    Low click is kick, high is snare. Save if it sounds right, or Cancel to keep what's there.
-   - [ ] Drop the 19 `.sng` files on it once more: that adds their albums and covers.
+   - [ ] Drop the 19 `.sng` files on it once more: that adds their albums, covers, section
+         names and, for nine, a version without drums.
+   - [ ] Practice one part of one song on the kit. Is half speed pleasant to play to? Does the
+         crash start it? Does "Got it" come too soon, or never? (`isClean` in `coach.ts`)
+   - [ ] Fix notes: does comparing the real drums with the chart settle which drum is right?
    - [ ] Delete the second Montauk (the one still without a cover).
    - [ ] Any two `.sng` songs on the kit: is the timing right, and are the right pads asked for?
    - [ ] Dancing Mad at 3:20 and 4:00: the only game song the drum model disagrees with.
@@ -305,19 +316,21 @@ Prioritised. The top item is the real project now.
    - [x] Back To Black: fine as saved. Its MIDI has NO snare notes; no sync can add them.
 2. **If those sound right, install the new build.** If one is badged but right, or clear but
    wrong, write down which: that is the evidence the badge still lacks.
-3. **Edit a song's artist and title by hand.** Five songs have no artist because their files
+3. **Score how hard you hit** (ghost notes, accents). Needs a few minutes of the player's own
+   hits recorded first: ask before building.
+4. **Edit a song's artist and title by hand.** Five songs have no artist because their files
    never said. Not asked for yet.
-4. **Try the PyTorch port of the drum model** (`xavriley/adtof-pytorch`). It would drop
+5. **Try the PyTorch port of the drum model** (`xavriley/adtof-pytorch`). It would drop
    TensorFlow and exposes per-note confidence, which a per-song quality grade needs.
    It has no licence file, so don't copy it into this repo. Not run yet.
-5. **README screenshots.** Deferred deliberately — the library contained junk
+6. **README screenshots.** Deferred deliberately — the library contained junk
    chord-file songs that would have been baked into the images. It is clean now,
    so this is unblocked. Capture with `screencapture -x` (silent, full-res, no
    recording indicator) and crop the bottom status bar, which shows the user's
    account email.
-6. **Set up ESLint.** Deliberately absent rather than broken; there is no `lint`
+7. **Set up ESLint.** Deliberately absent rather than broken; there is no `lint`
    script on purpose.
-7. **Hardware validation pass** — the checklist under "Notes for next session".
+8. **Hardware validation pass** — the checklist under "Notes for next session".
 
 ## What's blocked
 

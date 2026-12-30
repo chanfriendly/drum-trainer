@@ -5,6 +5,50 @@ Most recent first.
 
 ---
 
+### 2026-12-30: Practice
+
+Built after a review of what other drum trainers offer. Every serious one can loop, slow down
+and single out a limb; this app could do none of it.
+
+**Decided**
+
+- **Loops are rendered, not played live.** Slowed music, count-in, click and the app's drums
+  go into one audio file before it starts. It costs up to a second of waiting when something
+  changes, and buys the thing this app can't give up: one clock.
+- **Our own time-stretch**, not `playbackRate` with pitch correction. Ordinary methods smear
+  or move drum hits. This one copies the recording straight across around each hit and only
+  stretches between them. From the app's own output on three songs at half speed: 160 of 161
+  hits found again, 90% of them within 2-5 ms.
+- **The drummer is removed by subtracting the stem** that sync already made, after measuring
+  its delay (mp3 stems sit about 1105 samples late) and level. No second separation, and
+  nothing but drums is lost. Level is measured on the highs only: bass moves with the kick
+  and makes the drums look louder than they are.
+- **"Got it" is 90% of notes hit, two thirds of them in time, twice running.** The review
+  suggested 90% in time, four times. The player's own runs are 60-84% hit with 63-75% of hits
+  in time, so that would never have let anyone move up.
+- **Practice writes no results**, and results now keep how each part went.
+- **Notes can be fixed**, one hit at a time, with the original kept. The player's question was
+  "is the right drum being triggered?", and hearing the real drums and the chart in turn, slowly,
+  over the notes, is the answer to it.
+
+**Left out, and why**
+
+- *Scoring how hard you hit.* Needs velocities from the player's own kit to know what a ghost
+  note looks like on it. Charts already carry ghosts and accents.
+- *Per-pad sensitivity.* The review says false triggers look like mistakes. Here a stray hit
+  counts for nothing.
+- *Open and closed hi-hat, star power, careers, lessons, online play.*
+
+**Discovered**
+
+- **Misses were called on the wrong clock in Play.** Hits had the latency offset taken off;
+  misses didn't, so a 60ms offset cost the last 60ms of the late window. The player's
+  offset is 0, so no saved score is affected.
+- **Some games mark a section one beat early** (Harmonix charts do). Parts snap to the bar.
+- **A canvas that is removed and put back forgets its size.** Hide it instead.
+
+---
+
 ### 2026-12-30: first real game songs, a sortable library, and doubt in the middle
 
 The player added 19 `.sng` files and a full-band MIDI. The game songs are right (90-99%

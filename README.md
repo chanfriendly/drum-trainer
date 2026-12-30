@@ -4,6 +4,10 @@ A Rock Band-style rhythm trainer for electronic drum kits, as a native macOS app
 It plays a song while scrolling that song's drum chart down six lanes, listens to
 your kit over CoreMIDI, and scores your timing in real time.
 
+When a part beats you, **Practice** loops it, slows it down without changing the pitch,
+takes the drummer out of the recording, and plays the drums you've turned off, so you can
+learn it one limb at a time.
+
 ---
 
 ## Getting started
@@ -126,6 +130,38 @@ Adding again is better for a full-band MIDI, because the app then keeps its chor
 
 **Library → Play.** Notes fall toward the hit line; hit the matching pad as they
 cross it. Results save automatically.
+
+### 6. Practice the part you can't play
+
+**Library → Practice**, or **Work on these** under a result, which opens on the part that
+went worst. Click a part of the song along the top, drag across several, or pull either end.
+
+| Way to work | What it does |
+| --- | --- |
+| **Loop** | Round and round at 40-100% speed. It can speed up as you get it right and ease off if it falls apart. |
+| **Build it up** | Listen, then each limb alone at half speed, then together, then faster, adding one drum at a time. |
+| **Wait for me** | No clock. The notes stop until you hit the right pads. |
+| **Fix notes** | See below. |
+
+- **Turn off the pads you aren't working on.** The app plays them for you.
+- **"No drums"** is the recording without its drummer. Songs that came with separate drums,
+  or had them separated for syncing, have it already. Others offer to take them out, which
+  takes about a minute and needs the setup for guessing charts.
+- **"Got it"** means nine notes in ten, two thirds of them in time, twice in a row.
+- From the drum stool: **hit your crash to start**. At the keyboard: Space starts and stops,
+  the arrows change part and speed.
+- If the count-in lands on the wrong beat, press **Bars start a beat later** until it's right.
+  Only songs whose chart doesn't say where its bars are have that button.
+
+Practice never touches your scores. The strip shows the fastest you've played each part clean.
+
+**When the chart is wrong**, open **Fix notes** on that part. **The real drums** plays what
+the drummer did, **The chart** plays what the notes say, and Tab switches between them. Slow
+it down, and where they differ, click a note to remove it or an empty spot to add one. **Original
+chart** puts everything back.
+
+**Songs added before 30 December 2026** don't have their section names or separate drums.
+Add the same files again: nothing is duplicated, and your sync and scores stay.
 
 ### If it feels wrong
 
