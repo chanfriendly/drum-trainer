@@ -67,6 +67,11 @@ MIDIs were rebuilt from the library, so **drums only**; the originals may do bet
 - **A high hit rate does not mean the right place.** Burning Down the House scored 100%
   while cutting 84s of chart. Sliding July's map 25s earlier also gives 63 on the
   all-lane referee, against 51 for the new map, and ends the chart exactly with the audio.
+- **The trust rule can't see a chart that doesn't COVER the recording.** The Sync screen
+  now lists such stretches (`coverage.ts`), but the badge ignores them. Hit rate only asks whether chart
+  notes land on drums, never whether drums have chart notes. Seconds with drums playing but
+  no chart, July / new: Holiday in Cambodia 2 / 62, Burning Down the House 0 / 42, Road to
+  Nowhere 22 / 24, Goodbye Earl 0 / 10, Prince 162 / 160, the other five 0-2.
 - The search reaches ±45s, so on a repetitive song with a drums-only MIDI it has many
   equally good places to choose from.
 

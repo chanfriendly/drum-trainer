@@ -57,7 +57,7 @@ nothing. 151 tests, and `test:transcribe` 18/18 with the real model.
 **Verified on the Mac, 2026-12-30**, in test copies with their own data folder: dropping
 ten commercial recordings with MIDIs at once; and from the `.dmg`, launched with the bare
 PATH Finder gives, separating drums, generating a chart, syncing Footloose with no badge,
-and a run on Medium with simulated MIDI hits, saved under Medium. 152 tests.
+and a run on Medium with simulated MIDI hits, saved under Medium. 158 tests.
 
 **On those ten, sync was unsure of 8** and four are placed 15s or more from July's sync.
 Which is right needs ears. Table: `scripts/eval/README.md`.
@@ -278,19 +278,28 @@ Don't merge that branch; it would bring back a second sync engine.
 Prioritised. The top item is the real project now.
 
 1. **Six songs to listen to (needs the player).** Open
-   `release/mac-arm64/Drum Trainer.app`, which uses the real library. On each song's Sync
+   `release/sync-update/mac-arm64/Drum Trainer.app`, which uses the real library. On each song's Sync
    screen play Start, Middle and End (that is July's sync), press **Line it up**, play them
    again (the new one), then save whichever is right, or Cancel to keep July's.
-   - [ ] Footloose: expect the new one to be clearly right. July never synced it.
-   - [ ] Back To Black: new is 3.9s earlier, and probably right.
-   - [ ] Road to Nowhere: 15s apart, and the numbers can't separate them.
+   - [x] Footloose: new one saved; the player says the beat lines up. Kick, snare and
+         hi-hat land on the matching drum 99-100% of the time (by the drum model).
+   - [x] Back To Black: new one saved, beat lines up. But the chart has NO snare notes:
+         where the model hears a snare, the MIDI has tambourine (54, unmapped) and pedal hat.
+   - [x] Road to Nowhere: both wrong, and no shift can fix it. The chart's drums last 193s,
+         the recording's 217s. The new sync leaves 36-56s empty, July's 36-44s and the
+         last 14s. It is a MIDI, not app-generated (nine kinds of drum note; the generator
+         writes five). Best option: "Guess from audio" on the recording.
    - [ ] I Wanna Be Your Lover: 40s apart, slightly favours July.
    - [ ] Holiday in Cambodia: 35s apart; the new one cuts 68s. Both look weak.
-   - [ ] Burning Down the House: probably both wrong. Best guess is July's, about 25s
-         earlier: press −1 bar ten or eleven times.
-2. **Then decide what to do about unsure syncs.** Don't loosen the badge before the
-   listening is done: it is right to doubt at least Burning Down the House. First cheap
-   test is the same songs with their ORIGINAL full-band MIDIs, since chords tell bars apart.
+   - [x] Burning Down the House: new one saved, beat lines up, snares land on snares
+         (96%, against 9% for kicks). But it leaves **94-130s empty** while drums play;
+         July's left nothing empty. Not settled: the player hasn't heard that part.
+   The Sync screen now helps with this: low click for kick, high for snare, and a list of
+   stretches with drums but no notes. Driven in a test copy on four of the ten songs; nobody
+   has listened to the new clicks yet.
+2. **Then decide what to do about unsure syncs.** Coverage is the obvious missing
+   signal: Burning Down the House and Holiday in Cambodia both have holes over 25s. Don't
+   loosen the badge before the listening is done. First cheap test is the same songs with their ORIGINAL full-band MIDIs, since chords tell bars apart.
 3. **Try the PyTorch port of the drum model** (`xavriley/adtof-pytorch`). It would drop
    TensorFlow and exposes per-note confidence, which a per-song quality grade needs.
    It has no licence file, so don't copy it into this repo. Not run yet.
