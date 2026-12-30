@@ -620,7 +620,7 @@ function refinePiece(
 }
 
 /** Join refined pieces into one increasing map plus the chart ranges to drop. */
-function toWarp(pieces: Piece[]): SyncWarp {
+export function toWarp(pieces: Piece[]): SyncWarp {
   const anchors: [number, number][] = [];
   const skip: [number, number][] = [];
   pieces.forEach((p, k) => {
@@ -639,10 +639,13 @@ function toWarp(pieces: Piece[]): SyncWarp {
   anchors.sort((a, b) => a[0] - b[0]);
   // Time never runs backwards. An anchor that would is dropped, not reordered.
   const clean: [number, number][] = [];
-  for (const [c, a] of anchors) {
+  for (const anchor of anchors) {
+    // Rounded BEFORE comparing: two times a hair apart can round to the same one,
+    // and then saving refuses the map and the song is left with no sync at all.
+    const [c, a] = [round(anchor[0], 5), round(anchor[1], 5)];
     const prev = clean[clean.length - 1];
-    if (prev && (c - prev[0] < 1e-5 || a <= prev[1])) continue;
-    clean.push([round(c, 5), round(a, 5)]);
+    if (prev && (c <= prev[0] || a <= prev[1])) continue;
+    clean.push([c, a]);
   }
   return { anchors: clean, skip: skip.map(([a, b]) => [round(a, 4), round(b, 4)]) };
 }

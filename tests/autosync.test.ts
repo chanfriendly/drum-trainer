@@ -21,6 +21,7 @@ import {
   autoSync,
   checkInPlace,
   toAlignment,
+  toWarp,
 } from "../src/renderer/lib/autosync.js";
 import type { ChartNote, PitchedNote, SongAlignment } from "../src/shared/types.js";
 
@@ -164,6 +165,15 @@ describe("autoSync", () => {
       expect(anchors[i][0]).toBeGreaterThan(anchors[i - 1][0]);
       expect(anchors[i][1]).toBeGreaterThan(anchors[i - 1][1]);
     }
+  });
+
+  it("keeps moving forward when two times round to the same moment", () => {
+    // Happened on two real songs where the recording cuts a section, leaving both
+    // sides of the cut a hair apart. Saving refused the map: no sync at all.
+    const { anchors } = toWarp([
+      { chartFrom: 0, chartTo: Infinity, anchors: [[0, 1], [1, 2.0000001], [2, 2.0000002], [3, 4]] },
+    ]);
+    expect(anchors).toEqual([[0, 1], [1, 2], [3, 4]]);
   });
 
   it("declines to guess from almost nothing", () => {
