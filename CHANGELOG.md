@@ -5,6 +5,37 @@ Most recent first.
 
 ---
 
+### 2026-12-30: sync stops leaving holes, and the badge can see them
+
+Listening turned up charts that skipped a minute, floated to the middle of the recording,
+or sat a bar out with no warning. Scores: `scripts/eval/README.md`.
+
+**Decided**
+
+- **Leaving something out costs what it is worth.** A cut used to cost the same however long
+  it was, so the best path through a repetitive song dropped a minute of it. Now each second
+  passed over is charged, in the chart, in the recording and at both ends.
+- **A chart shorter than its recording starts where the recording does**, unless it fits more
+  than 3% better elsewhere. People who shorten a song keep the opening.
+- **Repair after searching.** One missed cut leaves everything on one side a bar out and
+  still plausible. The search can't see that, but asking about that side alone can.
+- **This reverses "coverage does not feed the badge"** (below). The benchmark was re-run, which
+  was the condition. The badge also trusts two listens that agree, and doubts a chart
+  when part of it fits as well elsewhere.
+
+**Discovered**
+
+- **`tempoScale` was measured across cuts**, so songs with cuts showed a wrong tempo and
+  the Sync screen's bar buttons moved the wrong distance. Songs saved before this keep the
+  wrong figure until they are lined up again.
+- **Cuts have to be placed after both sides are refined.** Before that, whichever side
+  happened to be closer won bars that belonged to the other.
+- **Sharp programmed hits fell between the steps of the search grid**, so which placement won
+  depended on rounding. Each step now takes the loudest frame around it.
+- **Trying every bar within a minute as a repair made things worse.** Don't retry it.
+
+---
+
 ### 2026-12-30: the Sync screen shows wrong drums and missing passages
 
 The player could hear that the beat was right but not whether the drum was, because kick
@@ -16,7 +47,7 @@ no notes (`coverage.ts`), with a Listen button. With a drum stem it found every 
 known on ten real songs, and none when given the drum model's own charts. Without a stem it
 can't tell drums from the band, so it says so.
 
-**Decided:** this does not feed the trust badge. That rule was fixed before scoring, so
+**Decided (reversed the same day, above):** this does not feed the trust badge. That rule was fixed before scoring, so
 adding to it means re-running the whole benchmark.
 
 ---

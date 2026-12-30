@@ -23,6 +23,7 @@ npm run test             # vitest (pure functions only — see Principles)
 npm run test:fixtures    # decode test audio to PCM (needs ffmpeg; test-only)
 npm run test:transcribe  # end-to-end pipeline tripwire (needs .venv-adt; ~30s)
 npm run eval:songs -- D  # score generated charts against human ones in folder D
+npm run eval:sync -- D S # score automatic sync on folder D with seed S (~3 min; see its header)
 npm run build            # type-check + compile main/preload/renderer to out/
 npm run dist:mac         # build + package an unsigned .dmg into release/
 ```
@@ -146,7 +147,7 @@ src/
       autosync.ts           # chart → recording, automatically, with a verdict (runs in sync.worker.ts)
       alignment.ts          # applying alignments; the older estimator, now only Sync's "try these" list
       prepare-song.ts       # after import: mix stems, sync, save
-      coverage.ts           # drums in the recording with nothing to play; Sync screen only
+      coverage.ts           # drums in the recording with nothing to play; feeds the badge
       use-add-songs.ts      # the one "Add songs" flow
       play-notes.ts         # which notes the player is asked to hit
       drums.ts, settings.ts, audio.ts
@@ -232,11 +233,10 @@ as a miss would punish the player for the app's ignorance of their kit.
 Merging them would make calibrating your kit corrupt every song's alignment.
 
 **Automatic sync must be able to say "I'm not sure".** Every import is synced and
-then checked (`alignment.check`); untrusted ones are badged **Check sync**. The trust
-rule was fixed before the held-out songs were scored. Changing it to rescue one song
-spends the only honest measurement there is: re-run the whole benchmark
-(`scripts/eval/README.md`) or leave it alone. A wrong "ready" costs the player far
-more than an unneeded "check".
+then checked (`alignment.check`); untrusted ones are badged **Check sync**. Never change
+the trust rule to rescue one song: change it on `npm run eval:sync` over the whole folder,
+then confirm once with a seed nobody has used (`scripts/eval/README.md` says which are
+spent). A wrong "ready" costs the player far more than an unneeded "check".
 
 **Charts made for a recording are not searched for.** `chartSource: "package"` and
 `"transcribed"` are already in the audio's time, so sync starts at offset 0 and only

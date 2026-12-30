@@ -1,14 +1,69 @@
 # Evaluation: syncing, and transcription
 
-## Automatic sync (2026-12-29)
+## Automatic sync: `npm run eval:sync -- <folder> [seed]` (2026-12-30)
 
-`src/renderer/lib/autosync.ts`, measured on songs whose true answer is known. In each,
-a "MIDI you might download" was made from the true hits by changing the tempo,
-drifting it, dropping and misnaming notes, and in some songs adding two bars.
+`score-sync.ts` takes real recordings and charts made FROM them, so it knows where every
+note belongs. It bends each chart into a MIDI you might download (wrong tempo, drift, 10%
+of notes missing, and in most runs bars added, a section added or a section left out), then
+asks sync to undo it. It also hands each recording another song's chart. About 3 minutes.
 
-**"Landed"** means at least 75% of chart notes are within 50ms of a real hit of the
-same drum. **"Trusted"** means the app would show no badge. The trust rule was fixed
-before any of these songs were scored. Do not re-tune on them.
+21 songs from the library, final code, two seeds never used before (42 runs), judged on
+what the app decides: listen to the recording, and if unsure to the drums alone.
+
+| engine | right place | misplaced, no badge | right place, badged | drumming left empty | wrong song, no badge |
+| --- | --- | --- | --- | --- | --- |
+| before | 32 | 4 | 10 | 246s | 1 of 42 |
+| now | **39** | 2 | 14 | **58s** | 1 of 42 |
+
+"Right place" means 75% of the chart's hits within 50ms of where they belong. Of the 14
+badges, 7 are deserved (a section really was left out, and the badge names it), 5 say the
+groove fits a bar away, and 2 are false alarms about missing drums on one song.
+
+- **The seeds were new, the songs were not.** All 21 were looked at while designing this,
+  so expect somewhat worse on songs never seen. Seeds 1, 2 and 5-8 are spent.
+- **It is kinder than real life:** every note was audible to the drum model.
+- **Still fails:** three of the 42, all with bars or a section added or left out where the
+  neighbouring bars sound alike. Two of the three had no badge.
+
+### What the badge goes by, and why
+
+- **No threshold on the margin separates right from wrong.** Lowering 0.12 to 0.10 cleared
+  9 more of 63 songs, but 3 of them were misplaced, and 4 more wrong songs passed.
+- **Two listens that agree do.** When the search on the recording and the search on the drums
+  alone put 90% of notes in the same place, the place was right. Misplaced charts agreed on
+  80% at most. This cleared 9 more of 57 songs and let nothing extra through.
+- **A chart with no notes for 10s or more of drumming is doubted.** Only with the drums
+  alone: in a full mix it could be the band playing without them. So a gap in the mix makes
+  the app separate the drums first.
+
+### Commercial recordings with downloaded MIDIs (10 songs)
+
+No exact truth exists here. The referee is the drum model's own transcription, which no
+sync used: F1 on kick and snare at ±50ms. The MIDIs were rebuilt from the library, so
+**drums only**; the originals may do better. The badge is what the packaged app showed.
+
+| song | July | before | now | badge now |
+| --- | --- | --- | --- | --- |
+| Burning Down the House | 52 | 63 | **81** | Check sync: a bar away |
+| Holiday in Cambodia | 37 | 40 | **51** | Check sync: a bar away |
+| I Wanna Be Your Lover | 47 | 41 | **54** | Check sync: 2:54 to 5:33 missing |
+| Goodbye Earl | 63 | 65 | 68 | none |
+| Back To Black | 58 | 66 | 66 | none |
+| D Is for Dangerous | 80 | 80 | 80 | none |
+| How Far We've Come | 71 | 71 | 71 | none |
+| Hypnotize | 74 | 74 | 74 | Check sync: a bar away |
+| Road to Nowhere | 86 | 85 | 85 | Check sync: 1:33 to 1:59 missing |
+| Footloose | 18 (never synced) | 96 | 93 | Check sync: a bar away |
+
+- Six badges, down from eight. Two name drums the chart doesn't have; no sync can fix those.
+- Burning Down the House and Holiday in Cambodia no longer leave passages empty.
+- **An earlier version of this table was wrong:** "188 bpm" for Footloose and "22% faster"
+  for Burning Down the House came from measuring tempo across cut bars. They are 174 and 103.
+
+### Older measurements, of the previous engine (2026-12-29)
+
+**These can't be repeated: the code that made them was never committed.** "Landed" means at
+least 75% of chart notes within 50ms of a real hit of the same drum.
 
 ### Real recordings (31 songs, drums-only MIDI)
 
@@ -37,43 +92,6 @@ drumming than above, under a deliberately loud band.
 | old aligner, recording + drums-only MIDI | 4 | 1 | not counted | not counted |
 
 The full-band row is optimistic: the synthesized band plays exactly the MIDI's chords.
-
-**Why the app separates the drums only when unsure.** A second try with a stem settled
-6 of the 12 unsure songs across both sets, and let 2 more of 55 wrong songs through.
-It takes about a minute, so confident songs skip it.
-
-### Commercial recordings with downloaded MIDIs (10 songs, 2026-12-30)
-
-No exact truth exists here. The referee is the drum model's own transcription, which
-neither sync used: F1 on kick and snare at ±50ms after each sync placed the chart. The
-MIDIs were rebuilt from the library, so **drums only**; the originals may do better.
-
-| song | new vs July placement | referee, July | referee, new | badge |
-| --- | --- | --- | --- | --- |
-| D Is for Dangerous | same | 80 | 80 | Check sync |
-| Goodbye Earl | same | 63 | 65 | Check sync |
-| How Far We've Come | same | 71 | 71 | Check sync |
-| Hypnotize | same (12ms) | 74 | 74 | Check sync |
-| Footloose | 188 bpm, not 165 | 18 (never synced) | **96** | none |
-| Back To Black | 3.9s earlier | 58 | 66 | none |
-| Road to Nowhere | 15s later | 86 | 85 | Check sync |
-| Holiday in Cambodia | ~35s later, 68s cut | 37 | 40 | Check sync |
-| I Wanna Be Your Lover | ~40s later | 47 | 41 | Check sync |
-| Burning Down the House | 22% faster, 84s cut | 52 | 63 | Check sync |
-
-- **8 of 10 were badged, including four that are almost certainly right** (two
-  different aligners agree within 12ms). The reason is always the same: the groove fits
-  nearly as well a bar away. The 31 excerpts above did not predict this.
-- **A high hit rate does not mean the right place.** Burning Down the House scored 100%
-  while cutting 84s of chart. Sliding July's map 25s earlier also gives 63 on the
-  all-lane referee, against 51 for the new map, and ends the chart exactly with the audio.
-- **The trust rule can't see a chart that doesn't COVER the recording.** The Sync screen
-  now lists such stretches (`coverage.ts`), but the badge ignores them. Hit rate only asks whether chart
-  notes land on drums, never whether drums have chart notes. Seconds with drums playing but
-  no chart, July / new: Holiday in Cambodia 2 / 62, Burning Down the House 0 / 42, Road to
-  Nowhere 22 / 24, Goodbye Earl 0 / 10, Prince 162 / 160, the other five 0-2.
-- The search reaches ±45s, so on a repetitive song with a drums-only MIDI it has many
-  equally good places to choose from.
 
 Game charts and generated charts are checked in place, not searched for
 (`checkInPlace`). On the Groove songs, a declared 250ms delay was applied the right

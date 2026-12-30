@@ -59,8 +59,11 @@ ten commercial recordings with MIDIs at once; and from the `.dmg`, launched with
 PATH Finder gives, separating drums, generating a chart, syncing Footloose with no badge,
 and a run on Medium with simulated MIDI hits, saved under Medium. 158 tests.
 
-**On those ten, sync was unsure of 8** and four are placed 15s or more from July's sync.
-Which is right needs ears. Table: `scripts/eval/README.md`.
+**Sync was reworked on 2026-12-30** after listening showed holes and misplaced charts. On
+21 songs with known answers it puts 39 of 42 test charts in the right place, up from 32. On
+the ten real pairs it badges 6, down from 8, and two of those badges name drums the chart
+doesn't have. Checked in the packaged app on all ten, in a test copy: one song separated its
+own drums because of a gap. 164 tests. Tables: `scripts/eval/README.md`.
 
 **Not verified:** a real kit; how any sync SOUNDS; original full-band MIDIs (the ten were
 rebuilt from the library, drums only); the packaged app against the real library.
@@ -277,29 +280,21 @@ Don't merge that branch; it would bring back a second sync engine.
 
 Prioritised. The top item is the real project now.
 
-1. **Six songs to listen to (needs the player).** Open
-   `release/sync-update/mac-arm64/Drum Trainer.app`, which uses the real library. On each song's Sync
-   screen play Start, Middle and End (that is July's sync), press **Line it up**, play them
-   again (the new one), then save whichever is right, or Cancel to keep July's.
-   - [x] Footloose: new one saved; the player says the beat lines up. Kick, snare and
-         hi-hat land on the matching drum 99-100% of the time (by the drum model).
-   - [x] Back To Black: new one saved, beat lines up. But the chart has NO snare notes:
-         where the model hears a snare, the MIDI has tambourine (54, unmapped) and pedal hat.
-   - [x] Road to Nowhere: both wrong, and no shift can fix it. The chart's drums last 193s,
-         the recording's 217s. The new sync leaves 36-56s empty, July's 36-44s and the
-         last 14s. It is a MIDI, not app-generated (nine kinds of drum note; the generator
-         writes five). Best option: "Guess from audio" on the recording.
-   - [ ] I Wanna Be Your Lover: 40s apart, slightly favours July.
-   - [ ] Holiday in Cambodia: 35s apart; the new one cuts 68s. Both look weak.
-   - [x] Burning Down the House: new one saved, beat lines up, snares land on snares
-         (96%, against 9% for kicks). But it leaves **94-130s empty** while drums play;
-         July's left nothing empty. Not settled: the player hasn't heard that part.
-   The Sync screen now helps with this: low click for kick, high for snare, and a list of
-   stretches with drums but no notes. Driven in a test copy on four of the ten songs; nobody
-   has listened to the new clicks yet.
-2. **Then decide what to do about unsure syncs.** Coverage is the obvious missing
-   signal: Burning Down the House and Holiday in Cambodia both have holes over 25s. Don't
-   loosen the badge before the listening is done. First cheap test is the same songs with their ORIGINAL full-band MIDIs, since chords tell bars apart.
+1. **Line up and listen again (needs the player).** Open
+   `release/sync-update/mac-arm64/Drum Trainer.app`, which uses the real library. Songs
+   already saved keep their old sync until **Line it up** is pressed on their Sync screen.
+   Low click is kick, high is snare. Save if it sounds right, or Cancel to keep what's there.
+   - [ ] Burning Down the House: the saved sync leaves 94-130s empty; the new one doesn't.
+   - [ ] Road to Nowhere: now starts with the drum intro at 0:36. The MIDI is 24s too short, so
+         1:33 to 1:59 stays empty. "Guess from audio" is the only full fix.
+   - [ ] Holiday in Cambodia: no more cuts, but the weakest fit of the ten.
+   - [ ] I Wanna Be Your Lover: now starts at the top; the MIDI ends at 2:54 of 5:39.
+   - [ ] Footloose: the player said the saved one lines up, so keep it unless the new one is
+         better. The new one cuts about 6s in the drum intro.
+   - [x] Back To Black: fine as saved. Its MIDI has NO snare notes; no sync can add them.
+2. **If those sound right, install the new build.** If one is badged but right, or clear but
+   wrong, write down which: that is the evidence the badge still lacks. The songs' ORIGINAL
+   full-band MIDIs would help most, since chords tell bars apart.
 3. **Try the PyTorch port of the drum model** (`xavriley/adtof-pytorch`). It would drop
    TensorFlow and exposes per-note confidence, which a per-song quality grade needs.
    It has no licence file, so don't copy it into this repo. Not run yet.
