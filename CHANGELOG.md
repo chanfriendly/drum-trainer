@@ -5,6 +5,27 @@ Most recent first.
 
 ---
 
+### 2026-12-30: two July branches joined, and sync met real downloads
+
+**Decided**
+
+- **One sync engine.** `difficulty-tiers` and this branch both rewrote sync from the same
+  commit. `autosync.ts` stays; the tiers and the Homebrew PATH fix came across, and
+  `upgrade-alignment.ts` reads July's drift format, which otherwise throws.
+- **The badge rule was left alone** although it doubts 8 of 10 real songs. At least one
+  doubt is deserved, and tuning on ten songs nobody has listened to would be guessing.
+
+**Discovered**
+
+- **Synced songs could end up "Not synced".** `toWarp` compared times before rounding
+  them, so two could collide and saving refused the map. It hit 2 of the first 10 real songs.
+- **Hit rate can be 100% in the wrong place**, because the map may cut and bend until it
+  fits. Compare with something sync never saw, such as the model's transcription.
+- **`open` passes the terminal's PATH to a packaged app.** To test what Finder gives it,
+  use `env -i HOME=$HOME PATH=/usr/bin:/bin:/usr/sbin:/sbin open -n …`.
+
+---
+
 ### 2026-12-29: songs import, sync and check themselves
 
 The complaint was that songs took work the player doesn't have the skills for. The

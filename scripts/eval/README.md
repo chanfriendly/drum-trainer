@@ -42,7 +42,33 @@ The full-band row is optimistic: the synthesized band plays exactly the MIDI's c
 6 of the 12 unsure songs across both sets, and let 2 more of 55 wrong songs through.
 It takes about a minute, so confident songs skip it.
 
-**Still untested:** a commercial recording with a MIDI someone downloaded.
+### Commercial recordings with downloaded MIDIs (10 songs, 2026-12-30)
+
+No exact truth exists here. The referee is the drum model's own transcription, which
+neither sync used: F1 on kick and snare at ±50ms after each sync placed the chart. The
+MIDIs were rebuilt from the library, so **drums only**; the originals may do better.
+
+| song | new vs July placement | referee, July | referee, new | badge |
+| --- | --- | --- | --- | --- |
+| D Is for Dangerous | same | 80 | 80 | Check sync |
+| Goodbye Earl | same | 63 | 65 | Check sync |
+| How Far We've Come | same | 71 | 71 | Check sync |
+| Hypnotize | same (12ms) | 74 | 74 | Check sync |
+| Footloose | 188 bpm, not 165 | 18 (never synced) | **96** | none |
+| Back To Black | 3.9s earlier | 58 | 66 | none |
+| Road to Nowhere | 15s later | 86 | 85 | Check sync |
+| Holiday in Cambodia | ~35s later, 68s cut | 37 | 40 | Check sync |
+| I Wanna Be Your Lover | ~40s later | 47 | 41 | Check sync |
+| Burning Down the House | 22% faster, 84s cut | 52 | 63 | Check sync |
+
+- **8 of 10 were badged, including four that are almost certainly right** (two
+  different aligners agree within 12ms). The reason is always the same: the groove fits
+  nearly as well a bar away. The 31 excerpts above did not predict this.
+- **A high hit rate does not mean the right place.** Burning Down the House scored 100%
+  while cutting 84s of chart. Sliding July's map 25s earlier also gives 63 on the
+  all-lane referee, against 51 for the new map, and ends the chart exactly with the audio.
+- The search reaches ±45s, so on a repetitive song with a drums-only MIDI it has many
+  equally good places to choose from.
 
 Game charts and generated charts are checked in place, not searched for
 (`checkInPlace`). On the Groove songs, a declared 250ms delay was applied the right
@@ -67,7 +93,31 @@ The gap below 100 is the human chart itself: dropped, misnamed and nudged notes.
 
 - 44% is not evidence the model is that bad, nor that it is good. It needs re-running.
 - Compare scores with a ceiling of 70-86, not with 100.
-- "Footloose 9%" may be an alignment failure. Re-score before writing a song off.
+- "Footloose 9%" was an alignment failure. It scores 87 now.
+
+### Results (2026-12-30, the ten songs above)
+
+| song | ±25ms | ±50ms | kick | snare | hi-hat | tom | crash |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Footloose | 87 | 87 | 96 | 96 | 79 | 64 | 0 |
+| D Is for Dangerous | 81 | 81 | 89 | 68 | 82 | 33 | 65 |
+| Hypnotize | 79 | 80 | 58 | 97 | 83 | - | - |
+| Back To Black | 59 | 66 | 70 | 0 | 65 | - | - |
+| Goodbye Earl | 48 | 48 | 52 | 71 | 42 | 28 | 12 |
+| How Far We've Come | 37 | 37 | 51 | 54 | 23 | 2 | 15 |
+| *placement in doubt:* Road to Nowhere | 57 | 61 | 82 | 65 | 16 | 3 | 0 |
+| *in doubt:* I Wanna Be Your Lover | 50 | 50 | 35 | 46 | 58 | 0 | 0 |
+| *in doubt:* Burning Down the House | 48 | 48 | 65 | 49 | 52 | 12 | 0 |
+| *in doubt:* Holiday in Cambodia | 47 | 47 | 26 | 57 | 57 | 0 | 12 |
+
+The command's own mean covers trusted songs only, and from the mix alone that was one
+song, so ignore it. The four songs where both aligners agree average **61**; adding
+Footloose and Back To Black gives **65**, but those two were accepted partly BECAUSE the
+model agrees, so that number is flattered. Not comparable with the old 44%.
+
+±25 and ±50 barely differ, so when the model hears a drum it times it well. It loses
+points on toms, crashes and busy hi-hats. Back To Black's snare is 0 because that MIDI
+has no snare notes the default mapping knows.
 
 ---
 

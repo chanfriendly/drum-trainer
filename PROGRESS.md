@@ -1,7 +1,7 @@
 # Progress
 
 > Read this before doing anything else. Update it before you stop.
-> Last updated: 2026-12-29
+> Last updated: 2026-12-30
 
 ## Current status
 
@@ -15,7 +15,10 @@ done: the user played a song through with their e-kit and it worked.
 - All five spec'd screens exist, plus **Sync**, which the spec did not anticipate
   but the problem demanded. No placeholders.
 - Type-clean, all tests pass. The July build was packaged as a `.dmg` with an icon.
-  **The December work runs on macOS in dev; it has not been packaged yet.**
+  **The December build is packaged and tested (2026-12-30) but not installed:** the app
+  in /Applications is still July's. July's installer is kept beside the new one in
+  `release/`. Once a song is saved by the new build, July's can't play that song if it
+  has a bending map; the data folder was backed up on 2026-12-29.
 - Measured end-to-end MIDI jitter: **±4ms**, comfortably inside the ±25ms Perfect
   window. The plumbing is precise enough to judge drumming.
 
@@ -51,8 +54,16 @@ songs; all four difficulty tiers select, with visibly fewer notes on Easy than E
 a song with July drift data plays and another opens in Sync; quitting mid-song saves
 nothing. 151 tests, and `test:transcribe` 18/18 with the real model.
 
-**Not verified:** the packaged app; a real kit; adding a song on macOS; a record with a
-MIDI someone downloaded; the drum model and the separator started from inside the app.
+**Verified on the Mac, 2026-12-30**, in test copies with their own data folder: dropping
+ten commercial recordings with MIDIs at once; and from the `.dmg`, launched with the bare
+PATH Finder gives, separating drums, generating a chart, syncing Footloose with no badge,
+and a run on Medium with simulated MIDI hits, saved under Medium. 152 tests.
+
+**On those ten, sync was unsure of 8** and four are placed 15s or more from July's sync.
+Which is right needs ears. Table: `scripts/eval/README.md`.
+
+**Not verified:** a real kit; how any sync SOUNDS; original full-band MIDIs (the ten were
+rebuilt from the library, drums only); the packaged app against the real library.
 The separator itself ran on all 55 test songs.
 
 ### Read this before touching timing or imports
@@ -266,13 +277,20 @@ Don't merge that branch; it would bring back a second sync engine.
 
 Prioritised. The top item is the real project now.
 
-1. **Try it on the Mac with real songs.** `npm install && npm run dev`, then add the ten
-   recordings that have human MIDIs. Every one should be unbadged and sound right at
-   Start, Middle and End. This is the first test with downloaded MIDIs: write down any that
-   is badged but right, or unbadged but wrong.
-2. **Re-score generated charts on the same ten**: `npm run eval:songs -- <folder>`. The
-   old 44% is not trustworthy (`scripts/eval/README.md`). Only then decide whether the
-   drum model is worth replacing.
+1. **Six songs to listen to (needs the player).** Open
+   `release/mac-arm64/Drum Trainer.app`, which uses the real library. On each song's Sync
+   screen play Start, Middle and End (that is July's sync), press **Line it up**, play them
+   again (the new one), then save whichever is right, or Cancel to keep July's.
+   - [ ] Footloose: expect the new one to be clearly right. July never synced it.
+   - [ ] Back To Black: new is 3.9s earlier, and probably right.
+   - [ ] Road to Nowhere: 15s apart, and the numbers can't separate them.
+   - [ ] I Wanna Be Your Lover: 40s apart, slightly favours July.
+   - [ ] Holiday in Cambodia: 35s apart; the new one cuts 68s. Both look weak.
+   - [ ] Burning Down the House: probably both wrong. Best guess is July's, about 25s
+         earlier: press −1 bar ten or eleven times.
+2. **Then decide what to do about unsure syncs.** Don't loosen the badge before the
+   listening is done: it is right to doubt at least Burning Down the House. First cheap
+   test is the same songs with their ORIGINAL full-band MIDIs, since chords tell bars apart.
 3. **Try the PyTorch port of the drum model** (`xavriley/adtof-pytorch`). It would drop
    TensorFlow and exposes per-note confidence, which a per-song quality grade needs.
    It has no licence file, so don't copy it into this repo. Not run yet.
