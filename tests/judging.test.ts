@@ -15,10 +15,12 @@ import { describe, expect, it } from "vitest";
 import type { HitWindows, JudgmentBreakdown } from "../src/shared/types.js";
 import {
   finalAccuracy,
+  Judge,
   judgeTiming,
   runningAccuracy,
   scoreForHit,
-} from "../src/renderer/views/gameplay-view.js";
+} from "../src/renderer/lib/judge.js";
+import type { PlayNote } from "../src/renderer/lib/play-notes.js";
 
 const WINDOWS: HitWindows = { perfectMs: 25, goodMs: 50, edgeMs: 100 };
 
@@ -142,5 +144,36 @@ describe("runningAccuracy — the HUD number", () => {
     // The two must converge at the end of a song, or the HUD was lying.
     const b = breakdown({ perfect: 4, good: 2, early: 1, late: 1, miss: 2 });
     expect(runningAccuracy(b)).toBeCloseTo(finalAccuracy(b, 10), 6);
+  });
+});
+
+describe("Judge", () => {
+  const notes: PlayNote[] = [
+    { audioTime: 1, drumType: "kick" },
+    { audioTime: 1.08, drumType: "kick" },
+    { audioTime: 1.08, drumType: "snare" },
+    { audioTime: 3, drumType: "kick" },
+  ];
+
+  it("gives a hit to the nearest note in its lane, once", () => {
+    const judge = new Judge(notes, WINDOWS);
+    expect(judge.hit("kick", 1060)).toMatchObject({ audioTime: 1.08, judgment: "perfect" });
+    expect(judge.hit("kick", 1060)).toMatchObject({ audioTime: 1, judgment: "late" });
+    expect(judge.hit("kick", 1060)).toBeNull();
+  });
+
+  it("ignores strays: they are neither hits nor misses", () => {
+    const judge = new Judge(notes, WINDOWS);
+    expect(judge.hit("tom", 1000)).toBeNull();
+    expect(judge.hit("kick", 2000)).toBeNull();
+    expect(judge.notes.every((n) => n.judgment === null)).toBe(true);
+  });
+
+  it("calls a miss only once a note is out of reach, and the rest at the end", () => {
+    const judge = new Judge(notes, WINDOWS);
+    judge.hit("snare", 1080);
+    expect(judge.sweep(1090)).toEqual([]);
+    expect(judge.sweep(1101).map((n) => n.audioTime)).toEqual([1]);
+    expect(judge.finish().map((n) => n.audioTime)).toEqual([1.08, 3]);
   });
 });
