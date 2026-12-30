@@ -119,3 +119,51 @@ it("gives older songs their details once, and changes nothing else", async () =>
   });
   expect(await fs.readFile(path.join(root, "songs/broken/song.json"), "utf8")).toBe("{ half a fi");
 });
+
+const folder = async (tracks: string[]): Promise<string[]> =>
+  Promise.all(tracks.map((t) => file(`in/song/${t}.ogg`, t)));
+
+it("a game song keeps its beats, and a drum track that arrives later joins it without re-syncing", async () => {
+  const chartPath = await file("in/song/notes.chart", chart);
+  const base = { chartPath, chartSource: "package" as const, name: "505" };
+  const { song } = await library.importSong({ ...base, audioPaths: await folder(["guitar", "drums_1"]) });
+  expect(song.pendingStems).toEqual(["stem-1.ogg", "stem-2-drums.ogg"]);
+  expect("structure" in song || "chart" in song).toBe(false);
+  expect((await library.getSong(song.id)).structure?.beats.slice(0, 3)).toEqual([0, 0.5, 1]);
+
+  // Mixed and synced, but by a version that didn't keep the drums apart.
+  await file(`songs/${song.id}/audio.wav`, "x".repeat(2000));
+  await library.adoptMix(song.id);
+  const synced = { offsetMs: 9, tempoScale: 1, source: "auto" as const, confidence: 1 };
+  await library.setAlignment(song.id, synced);
+
+  const again = await library.importSong({ ...base, audioPaths: await folder(["guitar", "drums_1"]) });
+  expect(again.song).toMatchObject({ id: song.id, audioFile: "audio.wav", alignment: { offsetMs: 9 } });
+  expect(again.song.pendingStems).toHaveLength(2);
+  await file(`songs/${song.id}/backing.wav`, "x".repeat(2000));
+  expect(await library.adoptMix(song.id)).toMatchObject({
+    backingAudioFile: "backing.wav",
+    pendingStems: null,
+    alignment: { offsetMs: 9 },
+  });
+});
+
+it("fixed notes can be put back, and the song is still recognised", async () => {
+  const input = {
+    audioPaths: [await file("in/a.mp3", "audio")],
+    chartPath: await midi("in/a.mid"),
+    name: "a",
+    chartSource: "midi" as const,
+  };
+  const { song } = await library.importSong(input);
+  const before = (await library.getSong(song.id)).chart;
+  const fixed = [...before.slice(1), { time: 0.1, midiNote: 38, velocity: 100 }];
+  expect(await library.setChart(song.id, fixed)).toMatchObject({ chartEdited: true, noteCount: 40 });
+  await library.setChart(song.id, fixed.slice(5));
+  expect((await library.getSong(song.id)).chart[0].time).toBe(0.1);
+  expect((await library.importSong(input)).alreadyHere).toBe(true);
+  expect((await library.getSong(song.id)).chart).toHaveLength(35);
+
+  expect(await library.restoreChart(song.id)).toMatchObject({ chartEdited: false, noteCount: 40 });
+  expect((await library.getSong(song.id)).chart).toEqual(before);
+});

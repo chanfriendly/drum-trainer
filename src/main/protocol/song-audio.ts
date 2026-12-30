@@ -13,8 +13,8 @@
  * starts anywhere but 0:00 silently fails to scrub. That makes this the one
  * place where getting "just serve the file" wrong costs a debugging session.
  *
- * It also ACCEPTS one thing: a POST of `audio.wav`, the renderer's mixdown of a
- * song that arrived as separate instrument files. Only the renderer can decode
+ * It also ACCEPTS one thing: a POST of `audio.wav` or `backing.wav`, the renderer's
+ * mixdowns of a song that arrived as separate instrument files. Only the renderer can decode
  * audio and only main can write files, and audio bytes don't cross IPC.
  */
 
@@ -27,7 +27,7 @@ import { pipeline } from "node:stream/promises";
 import { app, protocol } from "electron";
 
 import { logger } from "../logger.js";
-import { MIX_FILE } from "../services/library-service.js";
+import { BACKING_FILE, MIX_FILE } from "../services/library-service.js";
 
 const SCHEME = "song-audio";
 
@@ -153,11 +153,11 @@ function fileStream(filePath: string, start: number, end: number): ReadableStrea
 }
 
 /**
- * Write an uploaded mix. Only ever `audio.wav`, only into a song that already
- * exists, and via a temporary name so a cut-off upload can't look finished.
+ * Write an uploaded mix. Only ever `audio.wav` or `backing.wav` (the same without the
+ * drums), only into a song that already exists, and via a temporary name so a cut-off upload can't look finished.
  */
 async function receiveMix(request: Request, file: string, filePath: string): Promise<Response> {
-  if (file !== MIX_FILE || !request.body) return textResponse(400, "Not a mix upload");
+  if ((file !== MIX_FILE && file !== BACKING_FILE) || !request.body) return textResponse(400, "Not a mix upload");
   if (!fs.existsSync(path.dirname(filePath))) return textResponse(404, "No such song");
   const partial = `${filePath}.part`;
   try {

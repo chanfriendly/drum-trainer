@@ -10,7 +10,9 @@
 
 import type { SongMeta } from "../../shared/types.js";
 import { ANALYSIS_SAMPLE_RATE } from "./alignment.js";
+import { subtractStem } from "./backing.js";
 import type { PlayNote } from "./play-notes.js";
+import { encodeWav } from "./wav.js";
 
 export function songAudioUrl(song: SongMeta, file = song.audioFile): string {
   const params = new URLSearchParams({ id: song.id, file });
@@ -74,22 +76,54 @@ export async function loadMono(song: SongMeta, file: string): Promise<Float32Arr
   return (await offline.startRendering()).getChannelData(0);
 }
 
+/** Practice always works at this rate: the one separators use, so a stem fits exactly. */
+export const PRACTICE_RATE = 44100;
+
+/** One of a song's files, in stereo at PRACTICE_RATE. */
+async function loadStereo(song: SongMeta, file: string): Promise<Float32Array[]> {
+  const response = await fetch(songAudioUrl(song, file));
+  if (!response.ok) throw new Error(`Could not load audio (HTTP ${response.status}).`);
+  const ctx = new OfflineAudioContext(2, 1, PRACTICE_RATE); // decodes at its own rate
+  const buffer = await ctx.decodeAudioData(await response.arrayBuffer());
+  return [buffer.getChannelData(0), buffer.getChannelData(Math.min(1, buffer.numberOfChannels - 1))];
+}
+
+export interface PracticeAudio {
+  full: Float32Array[];
+  /** The band without the drums, or null when there is no way to get it. */
+  band: Float32Array[] | null;
+}
+
+export async function loadPracticeAudio(song: SongMeta): Promise<PracticeAudio> {
+  const full = await loadStereo(song, song.audioFile);
+  // Neither is required, so a file that won't open only costs the choice of no drums.
+  if (song.backingAudioFile) {
+    return { full, band: await loadStereo(song, song.backingAudioFile).catch(() => null) };
+  }
+  if (!song.analysisAudioFile) return { full, band: null };
+  const stem = await loadStereo(song, song.analysisAudioFile).catch(() => null);
+  return { full, band: stem && subtractStem(full, stem, PRACTICE_RATE) };
+}
+
 /** What Sync should analyse: the attached drum stem if there is one, else the mix. */
 export function loadAnalysisPcm(song: SongMeta): Promise<Float32Array> {
   return loadMono(song, song.analysisAudioFile ?? song.audioFile);
 }
 
 /**
- * Add a song's instrument tracks back together, as the game would play them.
+ * Add a song's instrument tracks back together, as the game would play them, and save
+ * that. If the drums came on tracks of their own, save a version without them too.
  *
  * One at a time, keeping only the running total: ten decoded stems at once is
- * close to a gigabyte.
+ * close to a gigabyte. Drums go last, so one total serves both versions.
  */
-export async function mixStems(song: SongMeta): Promise<Blob> {
+export async function mixStems(song: SongMeta): Promise<void> {
+  const drums = (song.pendingStems ?? []).filter((f) => /-drums\./.test(f));
+  const band = (song.pendingStems ?? []).filter((f) => !drums.includes(f));
   let left = new Float32Array(0);
   let right = new Float32Array(0);
   let rate = 0;
-  for (const file of song.pendingStems ?? []) {
+  const addIn = async (file: string): Promise<void> => {
     const buffer = await decodeUrl(songAudioUrl(song, file), file);
     rate = buffer.sampleRate; // the hardware's, so the same for every stem
     if (buffer.length > left.length) {
@@ -102,8 +136,13 @@ export async function mixStems(song: SongMeta): Promise<Blob> {
       left[i] += l[i];
       right[i] += r[i];
     }
+  };
+  for (const file of band) await addIn(file);
+  if (band.length > 0 && drums.length > 0) {
+    await uploadMix(song, "backing.wav", encodeWav(left, right, rate));
   }
-  return encodeWav(left, right, rate);
+  for (const file of drums) await addIn(file);
+  await uploadMix(song, "audio.wav", encodeWav(left, right, rate));
 }
 
 function extend(x: Float32Array, length: number): Float32Array<ArrayBuffer> {
@@ -112,45 +151,12 @@ function extend(x: Float32Array, length: number): Float32Array<ArrayBuffer> {
   return out;
 }
 
-/** 16-bit stereo WAV, turned down only if the sum would clip. */
-export function encodeWav(left: Float32Array, right: Float32Array, rate: number): Blob {
-  let peak = 1;
-  for (let i = 0; i < left.length; i++) {
-    peak = Math.max(peak, Math.abs(left[i]), Math.abs(right[i]));
-  }
-  const gain = 32767 / peak;
-  const samples = new Int16Array(left.length * 2);
-  for (let i = 0; i < left.length; i++) {
-    samples[2 * i] = Math.round(left[i] * gain);
-    samples[2 * i + 1] = Math.round(right[i] * gain);
-  }
-
-  const header = new DataView(new ArrayBuffer(44));
-  const tag = (at: number, s: string): void => {
-    for (let i = 0; i < 4; i++) header.setUint8(at + i, s.charCodeAt(i));
-  };
-  tag(0, "RIFF");
-  header.setUint32(4, 36 + samples.byteLength, true);
-  tag(8, "WAVE");
-  tag(12, "fmt ");
-  header.setUint32(16, 16, true);
-  header.setUint16(20, 1, true); // PCM
-  header.setUint16(22, 2, true); // channels
-  header.setUint32(24, rate, true);
-  header.setUint32(28, rate * 4, true); // bytes per second
-  header.setUint16(32, 4, true); // bytes per frame
-  header.setUint16(34, 16, true); // bits per sample
-  tag(36, "data");
-  header.setUint32(40, samples.byteLength, true);
-  return new Blob([header, samples]);
-}
-
 /**
  * Hand the mix to main to save. A POST with no content type is a "simple"
  * request, which keeps Chromium from sending an OPTIONS preflight first.
  */
-export async function uploadMix(song: SongMeta, wav: Blob): Promise<void> {
-  const response = await fetch(songAudioUrl(song, "audio.wav"), { method: "POST", body: wav });
+async function uploadMix(song: SongMeta, file: string, wav: Blob): Promise<void> {
+  const response = await fetch(songAudioUrl(song, file), { method: "POST", body: wav });
   if (!response.ok) throw new Error(`Could not save the mixed audio. (${await response.text()})`);
 }
 

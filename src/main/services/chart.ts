@@ -9,7 +9,8 @@
 
 import { Midi } from "@tonejs/midi";
 
-import type { ChartNote, Difficulty, PitchedNote } from "../../shared/types.js";
+import type { ChartNote, Difficulty, PitchedNote, SongStructure } from "../../shared/types.js";
+import { songStructure } from "./structure.js";
 
 export function difficultyFor(notesPerSecond: number): Difficulty {
   if (notesPerSecond < 2) return "Easy";
@@ -40,6 +41,7 @@ export function parseChart(data: Uint8Array): {
    * these chords with the recording's, which is what tells one bar from the next.
    */
   pitched: PitchedNote[];
+  structure: SongStructure;
 } {
   const midi = new Midi(data);
 
@@ -81,8 +83,24 @@ export function parseChart(data: Uint8Array): {
   // unit where the tempo is steady anyway. Null when the file declares none.
   const bpm = midi.header.tempos[0]?.bpm ?? null;
 
+  const { header } = midi;
+  const structure = songStructure({
+    ticksPerQuarter: header.ppq,
+    signatures: header.timeSignatures.map(({ ticks, timeSignature: [beats, unit] }) => ({
+      tick: ticks,
+      beats,
+      unit,
+    })),
+    sections: header.meta
+      .filter((m) => m.type === "marker")
+      .map((m) => ({ tick: m.ticks, name: m.text })),
+    lastTick: midi.durationTicks,
+    toSeconds: (tick) => header.ticksToSeconds(tick),
+  });
+
   return {
     chart,
+    structure,
     duration: midi.duration,
     bpm,
     usedPercussionTracks: percussionTracks.length > 0,

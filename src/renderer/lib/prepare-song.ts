@@ -10,7 +10,7 @@
 import type { SongAlignment, SongMeta } from "../../shared/types.js";
 import { leavesGaps, type SyncJob } from "./autosync.js";
 import { ANALYSIS_SAMPLE_RATE } from "./alignment.js";
-import { loadMono, mixStems, uploadMix } from "./audio.js";
+import { loadMono, mixStems } from "./audio.js";
 import { loudness } from "./coverage.js";
 
 type OnStage = (stage: string) => void;
@@ -19,6 +19,14 @@ type OnStage = (stage: string) => void;
 export async function prepareSong(song: SongMeta, onStage: OnStage): Promise<SongMeta> {
   const { song: ready, alignment } = await alignSong(song, onStage);
   return alignment ? window.drumTrainer.songs.setAlignment(ready.id, alignment) : ready;
+}
+
+/** Join separate instrument tracks into one file, for a song still waiting for that. */
+export async function mixIfNeeded(song: SongMeta, onStage: OnStage): Promise<SongMeta> {
+  if (!song.pendingStems) return song;
+  onStage("mixing instruments…");
+  await mixStems(song);
+  return window.drumTrainer.songs.adoptMix(song.id);
 }
 
 /**
@@ -30,12 +38,7 @@ export async function alignSong(
   song: SongMeta,
   onStage: OnStage,
 ): Promise<{ song: SongMeta; alignment: SongAlignment | null }> {
-  const { songs } = window.drumTrainer;
-  if (song.pendingStems) {
-    onStage("mixing instruments…");
-    await uploadMix(song, await mixStems(song));
-    song = await songs.adoptMix(song.id);
-  }
+  song = await mixIfNeeded(song, onStage);
   onStage("lining up the chart…");
   const { alignment, gaps } = await findAlignment(song);
 

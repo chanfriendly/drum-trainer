@@ -11,7 +11,8 @@
 
 import { drumTypes, noteFlags, noteTypes, parseChartFile } from "scan-chart";
 
-import type { ChartNote } from "../../shared/types.js";
+import type { ChartNote, SongStructure } from "../../shared/types.js";
+import { songStructure } from "./structure.js";
 
 export interface GameChart {
   chart: ChartNote[];
@@ -20,6 +21,7 @@ export interface GameChart {
   title: string | null;
   artist: string | null;
   album: string | null;
+  structure: SongStructure;
   /** Ways the author may have said the audio is shifted. Usually empty. */
   delaysMs: number[];
   warnings: string[];
@@ -97,6 +99,27 @@ export function parseGameChart(
     (ms) => Number.isFinite(ms) && Math.abs(ms) >= 5 && Math.abs(ms) <= 30_000,
   );
 
+  // Ticks → seconds, by the tempo in force. scan-chart gives each tempo's own time.
+  const tempos = parsed.tempos;
+  const perQuarter = parsed.resolution;
+  const toSeconds = (tick: number): number => {
+    let i = 0;
+    while (i + 1 < tempos.length && tempos[i + 1].tick <= tick) i++;
+    const { tick: from, msTime, beatsPerMinute } = tempos[i];
+    return msTime / 1000 + ((tick - from) / perQuarter) * (60 / beatsPerMinute);
+  };
+  const structure = songStructure({
+    ticksPerQuarter: perQuarter,
+    signatures: parsed.timeSignatures.map((s) => ({
+      tick: s.tick,
+      beats: s.numerator,
+      unit: s.denominator,
+    })),
+    sections: parsed.sections,
+    lastTick: Math.max(...track.noteEventGroups.flat().map((n) => n.tick)),
+    toSeconds,
+  });
+
   // Names can carry markup the games draw with, like <color=#fff>.
   const plain = (s: string | undefined): string | null => s?.replace(/<[^>]*>/g, "").trim() || null;
 
@@ -107,6 +130,7 @@ export function parseGameChart(
     title: plain(ini.name ?? parsed.metadata.name),
     artist: plain(ini.artist ?? parsed.metadata.artist),
     album: plain(ini.album ?? parsed.metadata.album),
+    structure,
     delaysMs: [...new Set(declared.flatMap((ms) => [ms, -ms]))],
     warnings,
   };

@@ -24,7 +24,7 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import type { ImportPlan, ImportResult, ImportSongInput, SongMeta } from "../../shared/types.js";
 import { useToast } from "../components/ui.js";
-import { prepareSong } from "./prepare-song.js";
+import { mixIfNeeded, prepareSong } from "./prepare-song.js";
 
 /** Beyond this many at once, one summary beats a pile of messages. */
 const ANNOUNCE_EACH = 3;
@@ -79,10 +79,10 @@ export function AddSongsProvider({ children }: { children: ReactNode }) {
       const result = await window.drumTrainer.songs.import(input);
       const { song, warnings, alreadyHere } = result;
       onChanged(); // it's in the library now, whatever happens next
-      // Already here and lined up: leave it be. If it was cut off halfway, finish it.
-      if (alreadyHere && song.alignment.source !== "none" && !song.pendingStems) return result;
+      // Already here and lined up: leave its sync be. If it was cut off halfway, finish it.
+      const prepare = alreadyHere && song.alignment.source !== "none" ? mixIfNeeded : prepareSong;
       try {
-        const ready = await prepareSong(song, (stage) => setProgress(`${song.name}: ${stage}`));
+        const ready = await prepare(song, (stage) => setProgress(`${song.name}: ${stage}`));
         return { ...result, song: ready };
       } catch (error) {
         // Imported but not lined up: keep it, badged "Not synced".

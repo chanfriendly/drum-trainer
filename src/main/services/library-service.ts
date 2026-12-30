@@ -23,6 +23,7 @@ import type {
   ImportSongInput,
   SongAlignment,
   SongMeta,
+  SongStructure,
   SongWithChart,
   SyncHints,
 } from "../../shared/types.js";
@@ -60,6 +61,9 @@ function generateId(): string {
   return `song_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
+/** Part of a drum track's file name while it waits to be mixed. The renderer looks for it. */
+const DRUM_STEM = "-drums";
+
 interface ParsedSource {
   chart: ChartNote[];
   duration: number;
@@ -68,6 +72,7 @@ interface ParsedSource {
   details: SongDetails | null;
   cover: Uint8Array | null;
   hints: SyncHints;
+  structure: SongStructure;
   warnings: string[];
   /** Audio that came INSIDE the chart file (a .sng). */
   audio: { name: string; data: Uint8Array }[];
@@ -123,7 +128,7 @@ async function parseSource(chartPath: string): Promise<ParsedSource> {
     logger.warn("library", "MIDI parse failed", error);
     throw new Error(`Could not read "${file}" as a MIDI file. Pick a valid .mid or .midi file.`);
   }
-  const { chart, duration, bpm, usedPercussionTracks, pitched } = parsed;
+  const { chart, duration, bpm, usedPercussionTracks, pitched, structure } = parsed;
   if (chart.length === 0) {
     throw new Error("No drum notes found in that MIDI file. Pick one that contains a drum track.");
   }
@@ -147,7 +152,17 @@ async function parseSource(chartPath: string): Promise<ParsedSource> {
     );
   }
   const hints = { pitched, delaysMs: [] };
-  return { chart, duration, bpm, details: null, cover: null, hints, warnings: [], audio: [] };
+  return {
+    chart,
+    duration,
+    bpm,
+    structure,
+    details: null,
+    cover: null,
+    hints,
+    warnings: [],
+    audio: [],
+  };
 }
 
 /** Import a song from files already on disk (or, for a .sng, inside one). */
@@ -165,10 +180,10 @@ export async function importSong(input: ImportSongInput): Promise<ImportResult> 
   }
 
   const sources: ((dest: string) => Promise<void>)[] = [];
-  const extensions: string[] = [];
+  const names: string[] = [];
   for (const { name, data } of source.audio) {
     sources.push((dest) => fs.writeFile(dest, data));
-    extensions.push(path.extname(name));
+    names.push(name);
   }
   if (sources.length === 0) {
     for (const p of input.audioPaths) {
@@ -177,19 +192,34 @@ export async function importSong(input: ImportSongInput): Promise<ImportResult> 
         throw new Error(`Could not read the audio file "${path.basename(p)}".`);
       });
       sources.push((dest) => fs.copyFile(p, dest));
-      extensions.push(path.extname(p) || ".mp3");
+      names.push(path.extname(p) ? path.basename(p) : `${path.basename(p)}.mp3`);
     }
   }
   if (sources.length === 0) throw new Error("Import needs the song's audio as well as a chart.");
 
+  // A drum track is marked as one, so that mixing can also make a version without it.
+  const isDrums = names.map((n) => /^drums(_\d+)?\./i.test(n));
+  const files = names.map((n, i) => {
+    const what = names.length === 1 ? "audio" : `stem-${i + 1}${isDrums[i] ? DRUM_STEM : ""}`;
+    return what + path.extname(n).toLowerCase();
+  });
+  const writeAudio = (dir: string): Promise<void[]> =>
+    Promise.all(sources.map((write, i) => write(path.join(dir, files[i]))));
+  // A guessed chart is written at a made-up tempo, so its beats mean nothing.
+  const structure = input.chartSource === "transcribed" ? null : source.structure;
+
   const twin = await findTwin(input, chart);
   if (twin) {
     // Nothing to add but what the first import may not have known.
-    const { id, chart: _chart, ...rest } = twin;
+    const { id, chart: twinChart, structure: _structure, ...rest } = twin;
+    if (isDrums.includes(true) && isDrums.includes(false) && !rest.backingAudioFile) {
+      await writeAudio(getSongDir(id));
+      rest.pendingStems = files;
+    }
     const coverFile = (source.cover && (await saveCover(getSongDir(id), source.cover))) ?? twin.coverFile;
     const details = source.details ? { ...source.details, name: songLabel(source.details) } : {};
     const song = { ...rest, id, ...details, coverFile };
-    await writeSong({ ...song, chart });
+    await writeSong({ ...song, chart: twinChart, structure });
     logger.info("library", "Already imported", { id, name: song.name });
     return { song, warnings: [], alreadyHere: true };
   }
@@ -206,9 +236,8 @@ export async function importSong(input: ImportSongInput): Promise<ImportResult> 
   await fs.mkdir(dir, { recursive: true });
 
   try {
-    const stems = sources.length > 1;
-    const files = extensions.map((e, i) => `${stems ? `stem-${i + 1}` : "audio"}${e.toLowerCase()}`);
-    await Promise.all(sources.map((write, i) => write(path.join(dir, files[i]))));
+    const stems = files.length > 1;
+    await writeAudio(dir);
 
     // Until the renderer mixes them, stand in with the biggest: silence is small.
     let audioFile = files[0];
@@ -237,6 +266,8 @@ export async function importSong(input: ImportSongInput): Promise<ImportResult> 
       analysisAudioFile: null,
       chartSource: input.chartSource,
       pendingStems: stems ? files : null,
+      backingAudioFile: null,
+      chartEdited: false,
     };
 
     // Copy the analysis stem in the same breath as the audio, so a transcribed
@@ -254,7 +285,7 @@ export async function importSong(input: ImportSongInput): Promise<ImportResult> 
       }
     }
 
-    const full: SongWithChart = { ...meta, chart };
+    const full: SongWithChart = { ...meta, chart, structure };
     await fs.writeFile(path.join(dir, "song.json"), JSON.stringify(full), "utf-8");
     await fs.writeFile(path.join(dir, HINTS_FILE), JSON.stringify(hints), "utf-8");
 
@@ -318,8 +349,9 @@ async function findTwin(input: ImportSongInput, chart: ChartNote[]): Promise<Son
   const notes = JSON.stringify(chart);
   for (const entry of await fs.readdir(songsRoot()).catch(() => [])) {
     const song = await readSong(entry);
-    if (!song || song.chartSource !== input.chartSource || song.noteCount !== chart.length) continue;
-    if (JSON.stringify(song.chart) !== notes) continue;
+    if (!song || song.chartSource !== input.chartSource) continue;
+    // By the notes it arrived with, whatever the player has fixed since.
+    if (JSON.stringify((await readOriginalChart(song)) ?? song.chart) !== notes) continue;
     if (input.chartSource === "package") return song;
     const sizes = await Promise.all(
       [path.join(getSongDir(entry), song.audioFile), ...input.audioPaths].map(
@@ -351,8 +383,9 @@ export async function getSyncHints(id: string): Promise<SyncHints> {
   }
 }
 
-/** The file the renderer uploads a finished mix to, over song-audio://. */
+/** The files the renderer uploads finished mixes to, over song-audio://. */
 export const MIX_FILE = "audio.wav";
+export const BACKING_FILE = "backing.wav";
 
 /** The renderer has mixed the stems: play that from now on, and drop the pieces. */
 export async function adoptMix(id: string): Promise<SongMeta> {
@@ -362,12 +395,68 @@ export async function adoptMix(id: string): Promise<SongMeta> {
   const mix = await fs.stat(path.join(dir, MIX_FILE)).catch(() => null);
   if (!mix || mix.size < 1000) throw new Error("The mixed audio didn't arrive.");
 
-  const updated: SongWithChart = { ...song, audioFile: MIX_FILE, pendingStems: null };
+  const backing = await fs.stat(path.join(dir, BACKING_FILE)).catch(() => null);
+  const updated: SongWithChart = {
+    ...song,
+    audioFile: MIX_FILE,
+    pendingStems: null,
+    backingAudioFile: backing && backing.size >= 1000 ? BACKING_FILE : null,
+  };
   await fs.writeFile(path.join(dir, "song.json"), JSON.stringify(updated), "utf-8");
   for (const stem of song.pendingStems ?? []) await fs.rm(path.join(dir, stem), { force: true });
 
-  const { chart: _chart, ...meta } = updated;
+  return toMeta(updated);
+}
+
+/** Lists and replies leave out the bulky parts. */
+function toMeta({ chart: _chart, structure: _structure, ...meta }: SongWithChart): SongMeta {
   return meta;
+}
+
+/** The chart as it arrived, once the player has fixed notes in it. */
+const ORIGINAL_CHART_FILE = "chart-original.json";
+
+async function readOriginalChart(song: SongWithChart): Promise<ChartNote[] | null> {
+  if (!song.chartEdited) return null;
+  try {
+    const raw = await fs.readFile(path.join(getSongDir(song.id), ORIGINAL_CHART_FILE), "utf-8");
+    return JSON.parse(raw) as ChartNote[];
+  } catch {
+    return null;
+  }
+}
+
+/** Save the player's fixes. The first one sets the original aside, so all can be undone. */
+export async function setChart(id: string, notes: ChartNote[]): Promise<SongMeta> {
+  const song = await readSong(id);
+  if (!song) throw new Error(`Song not found: ${id}`);
+  if (notes.length === 0) throw new Error("A chart needs at least one note.");
+  const chart = [...notes].sort((a, b) => a.time - b.time);
+  if (!song.chartEdited) {
+    const file = path.join(getSongDir(id), ORIGINAL_CHART_FILE);
+    await fs.writeFile(file, JSON.stringify(song.chart), "utf-8");
+  }
+  return saveChart(song, chart, true);
+}
+
+/** Drop every fix and go back to the chart as it arrived. */
+export async function restoreChart(id: string): Promise<SongMeta> {
+  const song = await readSong(id);
+  if (!song) throw new Error(`Song not found: ${id}`);
+  const original = await readOriginalChart(song);
+  if (!original) throw new Error("There is no original chart to go back to.");
+  return saveChart(song, original, false);
+}
+
+async function saveChart(
+  song: SongWithChart,
+  chart: ChartNote[],
+  chartEdited: boolean,
+): Promise<SongMeta> {
+  const updated = { ...song, chart, noteCount: chart.length, chartEdited };
+  await writeSong(updated);
+  logger.info("library", "Changed chart", { id: song.id, noteCount: chart.length, chartEdited });
+  return toMeta(updated);
 }
 
 async function readSong(id: string): Promise<SongWithChart | null> {
@@ -388,6 +477,9 @@ async function readSong(id: string): Promise<SongWithChart | null> {
       // Everything imported before this field existed came from a real MIDI.
       chartSource: song.chartSource ?? "midi",
       pendingStems: song.pendingStems ?? null,
+      backingAudioFile: song.backingAudioFile ?? null,
+      chartEdited: song.chartEdited ?? false,
+      structure: song.structure ?? null,
     };
   } catch {
     return null;
@@ -429,9 +521,7 @@ export async function setAlignment(id: string, alignment: SongAlignment): Promis
     skipped: alignment.warp?.skip.length ?? 0,
     trusted: alignment.check?.trusted,
   });
-
-  const { chart: _chart, ...meta } = updated;
-  return meta;
+  return toMeta(updated);
 }
 
 /** Where the audio the player hears lives on disk. */
@@ -474,9 +564,7 @@ export async function setAnalysisAudio(id: string, sourcePath: string | null): P
   const updated: SongWithChart = { ...song, analysisAudioFile };
   await fs.writeFile(path.join(dir, "song.json"), JSON.stringify(updated), "utf-8");
   logger.info("library", "Set analysis audio", { id, analysisAudioFile });
-
-  const { chart: _chart, ...meta } = updated;
-  return meta;
+  return toMeta(updated);
 }
 
 /**
@@ -517,7 +605,7 @@ export async function listSongs(): Promise<SongMeta[]> {
 
   return songs
     .filter((song): song is SongWithChart => song !== null)
-    .map(({ chart: _chart, ...meta }) => meta)
+    .map(toMeta)
     .sort((a, b) => b.createdAt - a.createdAt);
 }
 

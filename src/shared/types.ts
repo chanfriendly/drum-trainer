@@ -77,6 +77,25 @@ export interface SyncWarp {
   skip: [number, number][];
 }
 
+/** A named part of the song, such as "Chorus 1". */
+export interface SongSection {
+  /** Where it starts, in chart seconds. It runs until the next one. */
+  time: number;
+  name: string;
+}
+
+/**
+ * The song's beats and sections, in CHART seconds like the notes. Practice loops are cut
+ * on these. Null for songs whose chart never said: guessed charts, and everything
+ * imported before this was kept. Practice then works the beat out from the notes.
+ */
+export interface SongStructure {
+  beats: number[];
+  /** Which of `beats` start a bar, as indexes. */
+  bars: number[];
+  sections: SongSection[];
+}
+
 /** What an automatic sync found when it checked its own answer. */
 export interface SyncCheck {
   /** Good enough to play without anyone listening first. */
@@ -197,12 +216,20 @@ export interface SongMeta {
    * failed still plays something.
    */
   pendingStems: string[] | null;
+  /**
+   * The recording without its drums, when the song came with them on a separate track.
+   * Null otherwise; practice can then subtract `analysisAudioFile` instead.
+   */
+  backingAudioFile: string | null;
+  /** The player has fixed notes. The chart as it arrived is kept beside it. */
+  chartEdited: boolean;
 }
 
 export type ChartSource = "package" | "midi" | "transcribed";
 
 export interface SongWithChart extends SongMeta {
   chart: ChartNote[];
+  structure: SongStructure | null;
 }
 
 export interface ImportSongInput {
