@@ -20,7 +20,7 @@ badges, 7 are deserved (a section really was left out, and the badge names it), 
 groove fits a bar away, and 2 are false alarms about missing drums on one song.
 
 - **The seeds were new, the songs were not.** All 21 were looked at while designing this,
-  so expect somewhat worse on songs never seen. Seeds 1, 2 and 5-8 are spent.
+  so expect somewhat worse on songs never seen. Seeds 1, 2 and 5-9 are spent.
 - **It is kinder than real life:** every note was audible to the drum model.
 - **Still fails:** three of the 42, all with bars or a section added or left out where the
   neighbouring bars sound alike. Two of the three had no badge.
@@ -35,6 +35,31 @@ groove fits a bar away, and 2 are false alarms about missing drums on one song.
 - **A chart with no notes for 10s or more of drumming is doubted.** Only with the drums
   alone: in a full mix it could be the band playing without them. So a gap in the mix makes
   the app separate the drums first.
+
+- **A passage that lands on hits no better than luck is doubted** (`lostPassage`, 30 seconds
+  at a time). On 40 songs with known timing, the worst passage of a rightly placed chart
+  scored 0.29 or more on 39; moving 45 seconds from the middle dropped it under the limit of
+  0.2 in 151 of 200 tries. With it, seed 9 placed all 21 songs, none misplaced without a
+  badge, and it never badged a right chart by itself. **It misses** a band that slows down
+  and recovers smoothly.
+
+### Game songs (19 `.sng` files, 2026-12-30)
+
+The first real files of this kind. They are used where they are, never searched for. Referee
+as below: agreement of the chart's kicks and snares with the drum model's, within 50ms.
+
+- 18 of 19 agree 90-99%, and no other shift within 4 seconds fits better.
+- Dancing Mad agrees 72%, worst around 3:20 and 4:00. Unknown whether the chart or the
+  model is wrong there.
+- The small lag correction earns its place: R U Mine? goes from 83 to 94 with its 28ms.
+- **These charts are the best truth we have:** made by people, for that exact recording.
+
+### A full-band MIDI (Bohemian Rhapsody, 2026-12-30)
+
+The only original one tried so far, on the "Official Video Remastered" audio. Agreement 60%.
+Verses and the rock section fit; from about 3:07 to 3:46 (the opera) it runs around 2
+seconds out. The MIDI's chords match the recording at 0.5 elsewhere and at 0 there, at any
+timing, so they can't be used to repair it. Now badged, with the times.
 
 ### Commercial recordings with downloaded MIDIs (10 songs)
 

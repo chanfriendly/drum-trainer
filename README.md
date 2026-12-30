@@ -92,6 +92,10 @@ spec sheet. Redo it if someone else sits down.
 **Library → Add songs**, or drop files onto the window. Add a song's audio and MIDI
 together. You can add several songs, or a folder of them, in one go.
 
+Songs you already have aren't added twice. Adding one again fills in an album or cover that
+an older version of the app didn't keep. You can add more while an import is running, and
+use the rest of the app meanwhile.
+
 The app sorts out what each file is, lines the chart up with the recording, and
 checks its own answer. If it isn't sure, or part of the song has no notes, and the setup for guessing charts is
 installed, it separates the drums and listens again, which takes about a minute. Then one of these is true:
@@ -99,6 +103,9 @@ installed, it separates the drums and listens again, which takes about a minute.
 - **No badge.** It's ready to play.
 - **Check sync.** The app isn't sure. Hover for the reason, click to fix it.
 - **Not synced.** Lining up failed. Click to try again.
+
+Artist, album and cover come from the song's own files, or its file name if they say
+nothing. Click a column heading to sort by it.
 
 ### 4. Only if it says "Check sync"
 

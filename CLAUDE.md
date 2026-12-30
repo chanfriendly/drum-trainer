@@ -133,6 +133,7 @@ src/
       intake.ts             # what are these files? → import plans, best kind first
       library-service.ts    # import (copy audio + parse chart + difficulty), list, get, delete
       chart.ts, game-chart.ts, sng.ts   # parsers: MIDI, .chart/game .mid, .sng
+      details.ts            # artist, title, album, cover: from tags, else the file name
       results-service.ts    # per-song history JSON, newest first
     protocol/
       song-audio.ts         # song-audio:// — streams audio (Range); takes a POST of a finished stem mix
@@ -148,7 +149,8 @@ src/
       alignment.ts          # applying alignments; the older estimator, now only Sync's "try these" list
       prepare-song.ts       # after import: mix stems, sync, save
       coverage.ts           # drums in the recording with nothing to play; feeds the badge
-      use-add-songs.ts      # the one "Add songs" flow
+      add-songs.tsx         # the one "Add songs" flow; lives above the router, queues
+      sort-songs.ts         # Library order
       play-notes.ts         # which notes the player is asked to hit
       drums.ts, settings.ts, audio.ts
     components/ui/          # local Tailwind components (replaces the Glaze design system)
@@ -172,7 +174,7 @@ first paint flashes light.
 | `midi:getOpenDevice` | invoke | → `number \| null` |
 | `midi:note` | broadcast | → `{note, velocity, status, timestamp}` |
 | `songs:inspect` | invoke | `(paths[])` → `IntakeResult` (plans + problems) |
-| `songs:import` | invoke | `(ImportSongInput)` → `{song, warnings}` |
+| `songs:import` | invoke | `(ImportSongInput)` → `{song, warnings, alreadyHere}` |
 | `songs:getSyncHints` | invoke | `(id)` → `SyncHints` |
 | `songs:adoptMix` | invoke | `(id)` → `SongMeta` (after the mix is POSTed) |
 | `songs:list` | invoke | → `SongMeta[]` |
@@ -197,11 +199,11 @@ upload, a mixed-down `audio.wav`, is a POST to the same URL.
 **Storage.** Main process, under `app.getPath("userData")`:
 `songs/<id>/` holds the copied audio file, `song.json` (metadata +
 `chart: {time, midiNote, velocity}[]`), `results.json` (`SongResult[]`,
-newest first), `sync-hints.json` (the MIDI's non-drum notes and a game chart's
+newest first), `cover.jpg` (shrunk album art, if any), `sync-hints.json` (the MIDI's non-drum notes and a game chart's
 declared delays, read only by sync), and optionally `analysis.<ext>` — an isolated drum stem that
 only Sync's estimator reads (playback always uses the main audio). Renderer, in `localStorage` under `drumTrainer.settings`:
 `{midiMapping, hitWindows: {perfectMs, goodMs, edgeMs}, latencyOffsetMs,
-selectedDeviceIndex, preferredDifficulty}`.
+selectedDeviceIndex, preferredDifficulty, librarySort}`.
 
 ## Conventions
 

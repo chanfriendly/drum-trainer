@@ -65,8 +65,14 @@ the ten real pairs it badges 6, down from 8, and two of those badges name drums 
 doesn't have. Checked in the packaged app on all ten, in a test copy: one song separated its
 own drums because of a gap. 164 tests. Tables: `scripts/eval/README.md`.
 
-**Not verified:** a real kit; how any sync SOUNDS; original full-band MIDIs (the ten were
-rebuilt from the library, drums only); the packaged app against the real library.
+**The player's first `.sng` files and full-band MIDI, 2026-12-30.** 19 game songs: all
+synced without a badge, 18 agree 90-99% with the drum model. Bohemian Rhapsody is about 2
+seconds out from 3:07 to 3:46 and is now badged. The Library has Song, Artist, Album and Date
+columns with covers, and imports survive leaving the screen. Checked in the packaged app on a
+COPY of the real library (46 songs): details added to all, 19 files dropped twice made no
+duplicates, sorting kept after a restart. 202 tests. Build: `release/library-columns/`.
+
+**Not verified:** a real kit; how any sync SOUNDS; the newest build on the real library.
 The separator itself ran on all 55 test songs.
 
 ### Read this before touching timing or imports
@@ -281,9 +287,14 @@ Don't merge that branch; it would bring back a second sync engine.
 Prioritised. The top item is the real project now.
 
 1. **Line up and listen again (needs the player).** Open
-   `release/sync-update/mac-arm64/Drum Trainer.app`, which uses the real library. Songs
+   `release/library-columns/mac-arm64/Drum Trainer.app`, which uses the real library. Songs
    already saved keep their old sync until **Line it up** is pressed on their Sync screen.
    Low click is kick, high is snare. Save if it sounds right, or Cancel to keep what's there.
+   - [ ] Drop the 19 `.sng` files on it once more: that adds their albums and covers.
+   - [ ] Delete the second Montauk (the one still without a cover).
+   - [ ] Any two `.sng` songs on the kit: is the timing right, and are the right pads asked for?
+   - [ ] Dancing Mad at 3:20 and 4:00: the only game song the drum model disagrees with.
+   - [ ] Bohemian Rhapsody: find it as a `.sng`; this MIDI can't follow the opera section.
    - [ ] Burning Down the House: the saved sync leaves 94-130s empty; the new one doesn't.
    - [ ] Road to Nowhere: now starts with the drum intro at 0:36. The MIDI is 24s too short, so
          1:33 to 1:59 stays empty. "Guess from audio" is the only full fix.
@@ -293,12 +304,12 @@ Prioritised. The top item is the real project now.
          better. The new one cuts about 6s in the drum intro.
    - [x] Back To Black: fine as saved. Its MIDI has NO snare notes; no sync can add them.
 2. **If those sound right, install the new build.** If one is badged but right, or clear but
-   wrong, write down which: that is the evidence the badge still lacks. The songs' ORIGINAL
-   full-band MIDIs would help most, since chords tell bars apart.
-3. **Try the PyTorch port of the drum model** (`xavriley/adtof-pytorch`). It would drop
+   wrong, write down which: that is the evidence the badge still lacks.
+3. **Edit a song's artist and title by hand.** Five songs have no artist because their files
+   never said. Not asked for yet.
+4. **Try the PyTorch port of the drum model** (`xavriley/adtof-pytorch`). It would drop
    TensorFlow and exposes per-note confidence, which a per-song quality grade needs.
    It has no licence file, so don't copy it into this repo. Not run yet.
-4. **Practise from a game song** and judge whether the lanes feel right on the kit.
 5. **README screenshots.** Deferred deliberately — the library contained junk
    chord-file songs that would have been baked into the images. It is clean now,
    so this is unblocked. Capture with `screencapture -x` (silent, full-res, no

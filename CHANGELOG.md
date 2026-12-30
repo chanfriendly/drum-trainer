@@ -5,6 +5,35 @@ Most recent first.
 
 ---
 
+### 2026-12-30: first real game songs, a sortable library, and doubt in the middle
+
+The player added 19 `.sng` files and a full-band MIDI. The game songs are right (90-99%
+agreement on 18 of 19). Scores: `scripts/eval/README.md`.
+
+**Decided**
+
+- **The import flow lives above the router.** Its state used to belong to the Library
+  screen, so leaving that screen hid a running import. The player saw an idle Library, added
+  the files again, and got two of everything.
+- **The same files make one song.** Same notes for a game song; same notes and same audio
+  size for a MIDI. Adding a song again keeps its sync and scores and fills in missing details.
+- **Tags are read by hand** (ID3 and FLAC, `details.ts`), not by a library: 200 lines against
+  a dependency, and anything else falls back to the file name. Covers are shrunk to 160px on
+  import; the originals run to 3 MB.
+- **A ripped video's tags are ignored.** They name the uploader ("Queen Official").
+- **Each 30-second passage has to beat luck, or the song is badged.** The older check
+  compares either side of ONE mistake, so a chart that went wrong in the middle and came
+  right again passed. Bohemian Rhapsody did exactly that.
+
+**Discovered**
+
+- **Chords in a full-band MIDI can be wrong for a whole section.** Lining up by chords alone
+  gave confident-looking timings through the opera, but the agreement behind them was zero.
+  Check the agreement, not just the path. This is why the section is badged and not repaired.
+- **Don't put other `.txt` files in the transcriber's output folder.** It reads them all.
+
+---
+
 ### 2026-12-30: sync stops leaving holes, and the badge can see them
 
 Listening turned up charts that skipped a minute, floated to the middle of the recording,
