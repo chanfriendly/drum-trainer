@@ -93,7 +93,7 @@ spec sheet. Redo it if someone else sits down.
 together. You can add several songs, or a folder of them, in one go.
 
 The app sorts out what each file is, lines the chart up with the recording, and
-checks its own answer. If it isn't sure and the setup for guessing charts is
+checks its own answer. If it isn't sure, or part of the song has no notes, and the setup for guessing charts is
 installed, it separates the drums and listens again, which takes about a minute. Then one of these is true:
 
 - **No badge.** It's ready to play.
@@ -169,13 +169,15 @@ depends on the song.
 
 ### Syncing
 
-- **It will sometimes be a bar off.** On 31 excerpts of real recordings with a
-  drums-only MIDI, 28 were placed right without a badge, 2 were badged, and 1 was
-  wrong with no badge. A whole-band MIDI or a drum stem does better. Details:
+- **It will sometimes be a bar off.** In 42 tests on real recordings, with drums-only
+  charts altered to be like downloaded ones, 39 were placed right and 2 were wrong with
+  no badge. About a third of the right ones still got a badge. Details:
   [`scripts/eval/README.md`](scripts/eval/README.md).
 - **It doesn't reliably notice the wrong song.** Given a MIDI of a different song, it
-  failed to warn in 6 of those 31. If the notes look nothing like what you hear,
-  check that the MIDI is for that song.
+  failed to warn once in those 42 tests, and 6 times in 31 in an older one. If the notes
+  look nothing like what you hear, check that the MIDI is for that song.
+- **It can't add what the chart leaves out.** A MIDI that is missing a verse gets a badge
+  that says where. Find a fuller MIDI, or use "Guess from audio".
 - **Your ear can't always settle it.** At an offset a full beat wrong, 87% of preview
   clicks still landed on a real drum in one song. If two positions sound equally
   good, listen to a fill.
