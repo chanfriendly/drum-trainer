@@ -39,6 +39,7 @@ const MIME_BY_EXT: Record<string, string> = {
   ".ogg": "audio/ogg",
   ".opus": "audio/ogg",
   ".flac": "audio/flac",
+  ".jpg": "image/jpeg", // cover.jpg
 };
 
 /** `app.getPath` is SYNCHRONOUS in Electron — the Glaze sources awaited it. */

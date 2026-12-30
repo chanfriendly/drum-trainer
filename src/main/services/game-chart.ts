@@ -18,6 +18,8 @@ export interface GameChart {
   duration: number;
   bpm: number | null;
   title: string | null;
+  artist: string | null;
+  album: string | null;
   /** Ways the author may have said the audio is shifted. Usually empty. */
   delaysMs: number[];
   warnings: string[];
@@ -95,16 +97,16 @@ export function parseGameChart(
     (ms) => Number.isFinite(ms) && Math.abs(ms) >= 5 && Math.abs(ms) <= 30_000,
   );
 
-  const title = [ini.artist ?? parsed.metadata.artist, ini.name ?? parsed.metadata.name]
-    .map((s) => s?.replace(/<[^>]*>/g, "").trim())
-    .filter(Boolean)
-    .join(" – ");
+  // Names can carry markup the games draw with, like <color=#fff>.
+  const plain = (s: string | undefined): string | null => s?.replace(/<[^>]*>/g, "").trim() || null;
 
   return {
     chart,
     duration: chart.length > 0 ? chart[chart.length - 1].time : 0,
     bpm: parsed.tempos[0]?.beatsPerMinute ?? null,
-    title: title || null,
+    title: plain(ini.name ?? parsed.metadata.name),
+    artist: plain(ini.artist ?? parsed.metadata.artist),
+    album: plain(ini.album ?? parsed.metadata.album),
     delaysMs: [...new Set(declared.flatMap((ms) => [ms, -ms]))],
     warnings,
   };

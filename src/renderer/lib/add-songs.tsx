@@ -4,32 +4,89 @@
  * The one place it stops and asks is a recording with no chart. Generating one is
  * a guess, and guessed notes must never appear without the player choosing them
  * (CLAUDE.md critical rule 2), so those wait in `chartless` for a decision.
+ *
+ * Lives ABOVE the router, not in the Library screen. An import takes minutes, and
+ * when its state belonged to that screen, opening a song threw the progress line
+ * away while the import carried on unseen. The Library then looked idle, the player
+ * added the same files again, and every song arrived twice.
  */
 
-import { useCallback, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { useQueryClient } from "@tanstack/react-query";
 
-import type { ImportPlan, ImportSongInput, SongMeta } from "../../shared/types.js";
+import type { ImportPlan, ImportResult, ImportSongInput, SongMeta } from "../../shared/types.js";
 import { useToast } from "../components/ui.js";
 import { prepareSong } from "./prepare-song.js";
 
 /** Beyond this many at once, one summary beats a pile of messages. */
 const ANNOUNCE_EACH = 3;
 
-export function useAddSongs(onChanged: () => void) {
+interface AddSongs {
+  /** Take files, folders, or a mix of both. Waits its turn if an import is running. */
+  add: (paths: string[]) => Promise<void>;
+  /** The player asked for a chart to be guessed from the audio. */
+  generate: (plan: ImportPlan) => Promise<void>;
+  dismiss: (plan: ImportPlan) => void;
+  /** Recordings waiting for the player to decide where their chart comes from. */
+  chartless: ImportPlan[];
+  /** What is happening right now, or null when nothing is. */
+  progress: string | null;
+}
+
+const AddSongsContext = createContext<AddSongs | null>(null);
+
+export function useAddSongs(): AddSongs {
+  const value = useContext(AddSongsContext);
+  if (!value) throw new Error("useAddSongs must be used inside <AddSongsProvider>");
+  return value;
+}
+
+export function AddSongsProvider({ children }: { children: ReactNode }) {
   const toast = useToast();
+  const queryClient = useQueryClient();
   const [progress, setProgress] = useState<string | null>(null);
   const [chartless, setChartless] = useState<ImportPlan[]>([]);
 
+  // One job at a time: two would fight over the progress line and the processor.
+  const last = useRef(Promise.resolve());
+  const running = useRef(0);
+  const inTurn = useCallback((job: () => Promise<void>): Promise<void> => {
+    running.current++;
+    const mine = last.current.then(job).finally(() => {
+      if (--running.current === 0) setProgress(null);
+    });
+    last.current = mine.catch(() => {});
+    return mine;
+  }, []);
+
+  const onChanged = useCallback(() => {
+    // Sync writes to the full song ("song"), which Gameplay and Sync read separately.
+    for (const key of ["songs", "best-results", "song"]) {
+      void queryClient.invalidateQueries({ queryKey: [key] });
+    }
+  }, [queryClient]);
+
   const importAndPrepare = useCallback(
-    async (input: ImportSongInput): Promise<{ song: SongMeta; warnings: string[] }> => {
-      const { song, warnings } = await window.drumTrainer.songs.import(input);
+    async (input: ImportSongInput): Promise<ImportResult> => {
+      const result = await window.drumTrainer.songs.import(input);
+      const { song, warnings, alreadyHere } = result;
       onChanged(); // it's in the library now, whatever happens next
+      // Already here and lined up: leave it be. If it was cut off halfway, finish it.
+      if (alreadyHere && song.alignment.source !== "none" && !song.pendingStems) return result;
       try {
         const ready = await prepareSong(song, (stage) => setProgress(`${song.name}: ${stage}`));
-        return { song: ready, warnings };
+        return { ...result, song: ready };
       } catch (error) {
         // Imported but not lined up: keep it, badged "Not synced".
-        return { song, warnings: [...warnings, messageOf(error)] };
+        return { ...result, warnings: [...warnings, messageOf(error)] };
       } finally {
         onChanged();
       }
@@ -54,10 +111,8 @@ export function useAddSongs(onChanged: () => void) {
     [toast],
   );
 
-  /** Take files, folders, or a mix of both. */
-  const add = useCallback(
+  const addNow = useCallback(
     async (paths: string[]) => {
-      if (paths.length === 0) return;
       setProgress("looking at your files…");
       try {
         const { plans, problems } = await window.drumTrainer.songs.inspect(paths);
@@ -69,11 +124,12 @@ export function useAddSongs(onChanged: () => void) {
         ]);
 
         const done: SongMeta[] = [];
+        const known: SongMeta[] = [];
         for (const [i, plan] of charted.entries()) {
           const count = charted.length > 1 ? ` (${i + 1} of ${charted.length})` : "";
           setProgress(`${plan.name}${count}: importing…`);
           try {
-            const { song, warnings } = await importAndPrepare({
+            const { song, warnings, alreadyHere } = await importAndPrepare({
               audioPaths: plan.audioPaths,
               chartPath: plan.chartPath!,
               // A game song names itself; a MIDI's audio file has the better name.
@@ -81,7 +137,7 @@ export function useAddSongs(onChanged: () => void) {
               chartSource: plan.kind === "package" ? "package" : "midi",
               analysisAudioPath: plan.drumStemPath ?? undefined,
             });
-            done.push(song);
+            (alreadyHere ? known : done).push(song);
             // It may have been waiting for exactly this chart.
             setChartless((old) => old.filter((p) => p.audioPaths[0] !== plan.audioPaths[0]));
             for (const w of warnings) problems.push(`“${song.name}”: ${w}`);
@@ -97,15 +153,26 @@ export function useAddSongs(onChanged: () => void) {
             `Added ${done.length} songs.` + (unsure ? ` ${unsure} are marked “Check sync”.` : ""),
           );
         }
+        if (known.length === 1) toast.success(`“${known[0].name}” was already in your library.`);
+        else if (known.length > 1) {
+          toast.success(`${known.length} songs were already in your library.`);
+        }
         if (problems.length <= ANNOUNCE_EACH) problems.forEach((p) => toast.error(p));
         else toast.error(`${problems.length} things couldn't be used. First: ${problems[0]}`);
       } catch (error) {
         toast.error(messageOf(error));
-      } finally {
-        setProgress(null);
       }
     },
     [announce, importAndPrepare, toast],
+  );
+
+  const add = useCallback(
+    async (paths: string[]) => {
+      if (paths.length === 0) return;
+      if (running.current > 0) toast.success("Got it. These will start after the current ones.");
+      await inTurn(() => addNow(paths));
+    },
+    [addNow, inTurn, toast],
   );
 
   const dismiss = useCallback(
@@ -113,8 +180,7 @@ export function useAddSongs(onChanged: () => void) {
     [],
   );
 
-  /** The player asked for a chart to be guessed from the audio. */
-  const generate = useCallback(
+  const generateNow = useCallback(
     async (plan: ImportPlan) => {
       setProgress(`${plan.name}: starting…`);
       const stop = window.drumTrainer.songs.onTranscribeProgress((stage) =>
@@ -139,13 +205,20 @@ export function useAddSongs(onChanged: () => void) {
         toast.error(messageOf(error));
       } finally {
         stop();
-        setProgress(null);
       }
     },
     [announce, dismiss, importAndPrepare, toast],
   );
+  const generate = useCallback(
+    (plan: ImportPlan) => inTurn(() => generateNow(plan)),
+    [generateNow, inTurn],
+  );
 
-  return { add, generate, dismiss, chartless, progress };
+  const value = useMemo(
+    () => ({ add, generate, dismiss, chartless, progress }),
+    [add, generate, dismiss, chartless, progress],
+  );
+  return <AddSongsContext.Provider value={value}>{children}</AddSongsContext.Provider>;
 }
 
 function messageOf(error: unknown): string {

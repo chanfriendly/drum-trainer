@@ -2,15 +2,17 @@
  * Library — the song list. Add, play, delete.
  *
  * There is ONE way in: give it files (button or drop) and it works out what they
- * are — see use-add-songs.ts. Each row shows when a song's sync needs a human,
+ * are — see add-songs.tsx. Each row shows when a song's sync needs a human,
  * because a misaligned song judges as gibberish and the player needs to know that
  * before blaming their playing.
  */
 
-import { useCallback, useState } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  ArrowDownIcon,
+  ArrowUpIcon,
   MusicIcon,
   PlayIcon,
   PlusIcon,
@@ -21,7 +23,13 @@ import {
   WandSparklesIcon,
 } from "lucide-react";
 
-import type { Difficulty, ImportPlan, SongMeta, SongResult } from "../../shared/types.js";
+import type {
+  Difficulty,
+  ImportPlan,
+  LibrarySort,
+  SongMeta,
+  SongResult,
+} from "../../shared/types.js";
 import {
   Badge,
   Button,
@@ -33,8 +41,10 @@ import {
 } from "../components/ui.js";
 import { DIFFICULTY_ORDER } from "../../shared/difficulty.js";
 import { formatDuration } from "../lib/drums.js";
+import { songAudioUrl } from "../lib/audio.js";
 import { loadSettings, updateSettings } from "../lib/settings.js";
-import { useAddSongs } from "../lib/use-add-songs.js";
+import { sortSongs } from "../lib/sort-songs.js";
+import { useAddSongs } from "../lib/add-songs.js";
 
 const DIFFICULTY_COLOR: Record<Difficulty, string> = {
   Easy: "#22c55e",
@@ -128,16 +138,17 @@ export function LibraryView() {
     () => loadSettings().preferredDifficulty,
   );
 
-  const songsQuery = useSongs();
-  const songs = songsQuery.data ?? [];
-  const bestResults = useBestResults(songs.map((s) => s.id), difficulty);
+  const [sort, setSort] = useState<LibrarySort>(() => loadSettings().librarySort);
+  const sortBy = (by: LibrarySort["by"]) => {
+    // The same column again flips it. Names start at A, dates at the newest.
+    const next = { by, descending: sort.by === by ? !sort.descending : by === "added" };
+    setSort(next);
+    updateSettings({ librarySort: next });
+  };
 
-  const refresh = useCallback(() => {
-    void queryClient.invalidateQueries({ queryKey: ["songs"] });
-    void queryClient.invalidateQueries({ queryKey: ["best-results"] });
-    // Sync writes to the full song, which Gameplay and Sync read separately.
-    void queryClient.invalidateQueries({ queryKey: ["song"] });
-  }, [queryClient]);
+  const songsQuery = useSongs();
+  const songs = useMemo(() => sortSongs(songsQuery.data ?? [], sort), [songsQuery.data, sort]);
+  const bestResults = useBestResults(songs.map((s) => s.id), difficulty);
 
   // Whether to offer chart generation at all. The toolchain is a ~2GB external
   // Python install, so on a machine without it the button must not exist rather
@@ -147,7 +158,7 @@ export function LibraryView() {
     queryFn: () => window.drumTrainer.songs.canTranscribe(),
   });
 
-  const { add, generate, dismiss, chartless, progress } = useAddSongs(refresh);
+  const { add, generate, dismiss, chartless, progress } = useAddSongs();
   const busy = progress !== null;
   const pick = async (alsoUse: string[] = []) => {
     const chosen = await window.drumTrainer.songs.pickSong();
@@ -163,7 +174,6 @@ export function LibraryView() {
     onDrop: (e: React.DragEvent) => {
       e.preventDefault();
       setDragDepth(0);
-      if (busy) return;
       void add([...e.dataTransfer.files].map(window.drumTrainer.songs.pathForFile).filter(Boolean));
     },
   };
@@ -172,7 +182,7 @@ export function LibraryView() {
     mutationFn: (song: SongMeta) => window.drumTrainer.songs.delete(song.id),
     onSuccess: (_result, song) => {
       toast.success(`Deleted “${song.name}”`);
-      refresh();
+      void queryClient.invalidateQueries({ queryKey: ["songs"] });
     },
     onError: (error: Error) => toast.error(`Delete failed: ${error.message}`),
   });
@@ -199,7 +209,7 @@ export function LibraryView() {
           <InfoTip label="What to give it">
             <WhatToGiveIt />
           </InfoTip>
-          <Button variant="accent" onClick={() => void pick()} disabled={busy}>
+          <Button variant="accent" onClick={() => void pick()}>
             <PlusIcon className="size-4" />
             Add songs
           </Button>
@@ -242,38 +252,56 @@ export function LibraryView() {
             title="Drop a song here"
             description="A Clone Hero song folder works best: nothing to set up. A recording plus a MIDI of it works too, and the app lines them up for you."
             action={
-              <Button variant="accent" onClick={() => void pick()} disabled={busy}>
+              <Button variant="accent" onClick={() => void pick()}>
                 <PlusIcon className="size-4" />
                 Add songs
               </Button>
             }
           />
         ) : (
-          <ul className="divide-y divide-border-subtle">
-            {songs.map((song) => (
-              <SongRow
-                key={song.id}
-                song={song}
-                best={bestResults.data?.[song.id] ?? null}
-                onPlay={() =>
-                  void navigate({
-                    to: "/gameplay/$songId",
-                    params: { songId: song.id },
-                    search: { difficulty },
-                  })
-                }
-                onResults={() =>
-                  void navigate({ to: "/results/$songId", params: { songId: song.id } })
-                }
-                onSync={() => void navigate({ to: "/sync/$songId", params: { songId: song.id } })}
-                onDelete={() => setPendingDelete(song)}
-              />
-            ))}
-          </ul>
+          <table className="w-full table-fixed text-left">
+            <thead className="sticky top-0 z-10 bg-surface text-xs text-text-muted shadow-[inset_0_-1px_0_var(--color-border-subtle)]">
+              <tr>
+                <SortHeader by="title" sort={sort} onSort={sortBy} className="pl-4">
+                  Song
+                </SortHeader>
+                <SortHeader by="artist" sort={sort} onSort={sortBy} className="w-[19%]">
+                  Artist
+                </SortHeader>
+                <SortHeader by="album" sort={sort} onSort={sortBy} className="w-[19%]">
+                  Album
+                </SortHeader>
+                <SortHeader by="added" sort={sort} onSort={sortBy} className="w-52">
+                  Date added
+                </SortHeader>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border-subtle">
+              {songs.map((song) => (
+                <SongRow
+                  key={song.id}
+                  song={song}
+                  best={bestResults.data?.[song.id] ?? null}
+                  onPlay={() =>
+                    void navigate({
+                      to: "/gameplay/$songId",
+                      params: { songId: song.id },
+                      search: { difficulty },
+                    })
+                  }
+                  onResults={() =>
+                    void navigate({ to: "/results/$songId", params: { songId: song.id } })
+                  }
+                  onSync={() => void navigate({ to: "/sync/$songId", params: { songId: song.id } })}
+                  onDelete={() => setPendingDelete(song)}
+                />
+              ))}
+            </tbody>
+          </table>
         )}
       </main>
 
-      {dragDepth > 0 && !busy && (
+      {dragDepth > 0 && (
         <div className="pointer-events-none absolute inset-2 z-40 flex items-center justify-center rounded-xl border-2 border-dashed border-drum-hihat bg-surface/85 text-sm font-medium">
           Drop song folders, or audio and MIDI files together
         </div>
@@ -390,61 +418,130 @@ function SongRow({
         : null;
 
   return (
-    <li className="flex items-center gap-3 px-4 py-3 transition hover:bg-surface-hover">
-      <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-surface-raised">
+    <tr className="transition hover:bg-surface-hover">
+      <td className="py-3 pl-4 pr-3">
+        <div className="flex items-center gap-3">
+          <Cover song={song} />
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="max-w-full truncate font-medium" title={song.title}>
+                {song.title}
+              </span>
+              <Badge color={DIFFICULTY_COLOR[song.difficulty]}>{song.difficulty}</Badge>
+              {song.chartSource === "transcribed" && (
+                // Never let a generated chart pass as a real one. Scoring against
+                // guessed notes is fine as practice and misleading as a record.
+                <Badge
+                  color="#a855f7"
+                  title="These notes were generated from the audio, not read from a MIDI file. Expect missing hi-hats and some wrong cymbals — treat scores as practice, not truth."
+                >
+                  <SparklesIcon className="mr-1 inline size-3" />
+                  Generated
+                </Badge>
+              )}
+              {syncProblem && (
+                // Clickable: a warning the player can't act on is just nagging.
+                <button onClick={onSync} className="titlebar-no-drag">
+                  <Badge color="#f97316" title={`${syncProblem.why} Click to fix.`}>
+                    {syncProblem.label}
+                  </Badge>
+                </button>
+              )}
+            </div>
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-3 text-xs text-text-muted tabular-nums">
+              <span>{formatDuration(song.duration)}</span>
+              <span>{song.noteCount} notes</span>
+              {song.chartSource === "package" && <span>Charted for this recording</span>}
+              {best ? (
+                <button onClick={onResults} className="hover:text-text-primary hover:underline">
+                  Best {best.score.toLocaleString()} ({best.accuracy.toFixed(1)}%)
+                </button>
+              ) : (
+                <span>No attempts yet</span>
+              )}
+            </div>
+          </div>
+        </div>
+      </td>
+      <Detail text={song.artist} />
+      <Detail text={song.album} />
+      <td className="pr-4">
+        <div className="flex items-center justify-end gap-1">
+          <Button
+            variant="ghost"
+            onClick={onSync}
+            aria-label={`Sync ${song.name}`}
+            title="Sync chart to audio"
+          >
+            <SlidersHorizontalIcon className="size-4" />
+          </Button>
+          <Button variant="accent" onClick={onPlay}>
+            <PlayIcon className="size-4" />
+            Play
+          </Button>
+          <Button variant="ghost" onClick={onDelete} aria-label={`Delete ${song.name}`}>
+            <Trash2Icon className="size-4 text-drum-snare" />
+          </Button>
+        </div>
+      </td>
+    </tr>
+  );
+}
+
+/** Artist or album. A dash says the files never told us, rather than leaving a hole. */
+function Detail({ text }: { text: string | null }) {
+  return (
+    <td className="truncate pr-3 text-sm text-text-muted" title={text ?? undefined}>
+      {text ?? "–"}
+    </td>
+  );
+}
+
+function Cover({ song }: { song: SongMeta }) {
+  return (
+    <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-surface-raised">
+      {song.coverFile ? (
+        <img
+          src={songAudioUrl(song, song.coverFile)}
+          alt="" // the title and album beside it say the same
+          loading="lazy"
+          className="size-full object-cover"
+        />
+      ) : (
         <MusicIcon className="size-5 text-text-muted" />
-      </div>
+      )}
+    </div>
+  );
+}
 
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="truncate font-medium">{song.name}</span>
-          <Badge color={DIFFICULTY_COLOR[song.difficulty]}>{song.difficulty}</Badge>
-          {song.chartSource === "transcribed" && (
-            // Never let a generated chart pass as a real one. Scoring against
-            // guessed notes is fine as practice and misleading as a record.
-            <Badge
-              color="#a855f7"
-              title="These notes were generated from the audio, not read from a MIDI file. Expect missing hi-hats and some wrong cymbals — treat scores as practice, not truth."
-            >
-              <SparklesIcon className="mr-1 inline size-3" />
-              Generated
-            </Badge>
-          )}
-          {syncProblem && (
-            // Clickable: a warning the player can't act on is just nagging.
-            <button onClick={onSync} className="titlebar-no-drag">
-              <Badge color="#f97316" title={`${syncProblem.why} Click to fix.`}>
-                {syncProblem.label}
-              </Badge>
-            </button>
-          )}
-        </div>
-        <div className="mt-0.5 flex flex-wrap items-center gap-3 text-xs text-text-muted tabular-nums">
-          <span>{formatDuration(song.duration)}</span>
-          <span>{song.noteCount} notes</span>
-          {song.chartSource === "package" && <span>Charted for this recording</span>}
-          {best ? (
-            <button onClick={onResults} className="hover:text-text-primary hover:underline">
-              Best {best.score.toLocaleString()} ({best.accuracy.toFixed(1)}%)
-            </button>
-          ) : (
-            <span>No attempts yet</span>
-          )}
-        </div>
-      </div>
-
-      <div className="flex shrink-0 items-center gap-2">
-        <Button variant="ghost" onClick={onSync} aria-label={`Sync ${song.name}`} title="Sync chart to audio">
-          <SlidersHorizontalIcon className="size-4" />
-        </Button>
-        <Button variant="accent" onClick={onPlay}>
-          <PlayIcon className="size-4" />
-          Play
-        </Button>
-        <Button variant="ghost" onClick={onDelete} aria-label={`Delete ${song.name}`}>
-          <Trash2Icon className="size-4 text-drum-snare" />
-        </Button>
-      </div>
-    </li>
+function SortHeader({
+  by,
+  sort,
+  onSort,
+  className,
+  children,
+}: {
+  by: LibrarySort["by"];
+  sort: LibrarySort;
+  onSort: (by: LibrarySort["by"]) => void;
+  className?: string;
+  children: string;
+}) {
+  const active = sort.by === by;
+  const Arrow = sort.descending ? ArrowDownIcon : ArrowUpIcon;
+  return (
+    <th
+      scope="col"
+      aria-sort={active ? (sort.descending ? "descending" : "ascending") : "none"}
+      className={`font-medium ${className ?? ""}`}
+    >
+      <button
+        onClick={() => onSort(by)}
+        className={`flex items-center gap-1 py-2 hover:text-text-primary ${active ? "text-text-primary" : ""}`}
+      >
+        {children}
+        {active && <Arrow className="size-3" />}
+      </button>
+    </th>
   );
 }

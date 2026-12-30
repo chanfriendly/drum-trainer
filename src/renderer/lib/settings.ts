@@ -22,6 +22,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   latencyOffsetMs: 0,
   selectedDeviceIndex: null,
   preferredDifficulty: "Expert",
+  librarySort: { by: "added", descending: true },
 };
 
 export function loadSettings(): AppSettings {

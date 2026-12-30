@@ -4,6 +4,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 
 import { ToastProvider } from "./components/ui.js";
+import { AddSongsProvider } from "./lib/add-songs.js";
 import { queryClient, router } from "./router.js";
 import "./styles.css";
 
@@ -14,7 +15,9 @@ createRoot(container).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
-        <RouterProvider router={router} />
+        <AddSongsProvider>
+          <RouterProvider router={router} />
+        </AddSongsProvider>
       </ToastProvider>
     </QueryClientProvider>
   </StrictMode>,

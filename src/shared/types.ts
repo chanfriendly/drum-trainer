@@ -138,7 +138,13 @@ export const NO_ALIGNMENT: SongAlignment = {
 
 export interface SongMeta {
   id: string;
+  /** What the app calls it: "Artist – Title", or just the title. */
   name: string;
+  title: string;
+  artist: string | null;
+  album: string | null;
+  /** Small square-ish picture, served over `song-audio://`. Null when it came with none. */
+  coverFile: string | null;
   /** Song duration in seconds (from the MIDI file). */
   duration: number;
   /** Total drum notes in the chart. */
@@ -234,6 +240,8 @@ export interface IntakeResult {
 export interface ImportResult {
   song: SongMeta;
   warnings: string[];
+  /** True when these files were imported before: `song` is that one, not a copy. */
+  alreadyHere: boolean;
 }
 
 /** What a chart-generation run produced. Crosses IPC, so it lives here. */
@@ -297,4 +305,10 @@ export interface AppSettings {
   selectedDeviceIndex: number | null;
   /** Last difficulty played, so song select opens on it rather than resetting. */
   preferredDifficulty: Difficulty;
+  librarySort: LibrarySort;
+}
+
+export interface LibrarySort {
+  by: "added" | "title" | "artist" | "album";
+  descending: boolean;
 }

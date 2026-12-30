@@ -93,7 +93,10 @@ describe("parseGameChart (.chart)", () => {
 
   it("names the song from its details, without the colour codes", () => {
     const ini = parseIni("\uFEFF[song]\r\nname = <color=#fff>Song</color>\r\nartist = Band\r\n");
-    expect(parseGameChart(chartFile(["0 = N 0 0"]), "chart", ini).title).toBe("Band – Song");
+    expect(parseGameChart(chartFile(["0 = N 0 0"]), "chart", ini)).toMatchObject({
+      title: "Song",
+      artist: "Band",
+    });
   });
 
   it("refuses a song nobody charted drums for", () => {
@@ -174,7 +177,10 @@ describe("parseSng", () => {
     expect(metadata).toEqual({ name: "Song", artist: "Band é" });
     expect(files.map((f) => f.name)).toEqual(["notes.chart", "song.opus"]);
     expect(files[1].data).toEqual(audio); // longer than 256, so the mask has wrapped
-    expect(parseGameChart(files[0].data, "chart", metadata).title).toBe("Band é – Song");
+    expect(parseGameChart(files[0].data, "chart", metadata)).toMatchObject({
+      title: "Song",
+      artist: "Band é",
+    });
   });
 
   it("accepts offsets counted from either place", () => {

@@ -10,8 +10,9 @@
 
       CSP: no remote origins. The app loads nothing from the network.
 
-      `song-audio:` must be listed in BOTH media-src and connect-src, and they
-      are not interchangeable:
+      `song-audio:` must be listed in media-src, connect-src and img-src, and
+      they are not interchangeable:
+        img-src     — album covers in the Library
         media-src   — the <audio> element during gameplay
         connect-src — fetch() in the Sync screen, which decodes the audio for
                       alignment analysis
@@ -22,7 +23,7 @@
     -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; media-src 'self' song-audio:; connect-src 'self' song-audio:; img-src 'self' data:;"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; media-src 'self' song-audio:; connect-src 'self' song-audio:; img-src 'self' data: song-audio:;"
     />
   </head>
   <body>
