@@ -181,7 +181,7 @@ function Practice({
     [mode, step, inPassage, off],
   );
   // Without the drummer in the way when we can, and then the app fills in what you don't
-  // play. On the full recording it would only double the real drums.
+  // play. Where the real drums can be heard, it would only double them.
   const usualMusic: Music = hasBand ? "band" : "full";
   const music: Music =
     mode === "fix"
@@ -195,7 +195,7 @@ function Practice({
       : listening
         ? "full"
         : (chosenMusic ?? usualMusic);
-  const guideChoice = chosenGuide ?? (music === "full" ? "none" : "others");
+  const guideChoice = chosenGuide ?? (music === "full" || music === "drums" ? "none" : "others");
   const guide = useMemo(() => {
     if (mode === "fix") return new Set(fixSound === "written" ? DRUM_TYPES : []);
     if (listening || guideChoice === "none") return new Set<DrumType>();
@@ -664,11 +664,12 @@ function Practice({
                 onChange={setMusic}
                 options={[
                   { value: "band", label: "No drums", disabled: !hasBand, title: "The band without its drummer" },
+                  { value: "drums", label: "Drums only", disabled: !hasBand, title: "The drummer without the band" },
                   { value: "full", label: "Recording", title: "The recording as it is" },
                   { value: "off", label: "Nothing", title: "Only the click and the app's drums" },
                 ]}
               />
-              {sound.data && !hasBand && <TakeDrumsOut song={song} onDone={setSong} />}
+              {sound.data && !hasBand && <SeparateDrums song={song} onDone={setSong} />}
               <Segmented
                 label="Drums the app plays"
                 value={guideChoice}
@@ -824,7 +825,7 @@ function lean({ hit, leanMs }: { hit: number; leanMs: number }): string {
 }
 
 /** For songs that came as one recording and never had their drums separated. */
-function TakeDrumsOut({ song, onDone }: { song: SongWithChart; onDone: (song: SongWithChart) => void }) {
+function SeparateDrums({ song, onDone }: { song: SongWithChart; onDone: (song: SongWithChart) => void }) {
   const toast = useToast();
   const [stage, setStage] = useState<string | null>(null);
   const able = useQuery({
@@ -839,7 +840,7 @@ function TakeDrumsOut({ song, onDone }: { song: SongWithChart; onDone: (song: So
     try {
       onDone({ ...song, ...(await songs.separateDrums(song.id)) });
     } catch (error) {
-      toast.error(`Couldn't take the drums out: ${error instanceof Error ? error.message : error}`);
+      toast.error(`Couldn't separate the drums: ${error instanceof Error ? error.message : error}`);
     } finally {
       unsubscribe();
       setStage(null);
@@ -847,7 +848,7 @@ function TakeDrumsOut({ song, onDone }: { song: SongWithChart; onDone: (song: So
   };
   return (
     <Button className="mt-2 w-full justify-center" disabled={stage !== null} onClick={() => void run()}>
-      {stage ?? "Take the drums out (about a minute)"}
+      {stage ?? "Separate the drums (about a minute)"}
     </Button>
   );
 }
