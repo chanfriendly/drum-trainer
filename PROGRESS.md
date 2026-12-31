@@ -77,7 +77,7 @@ what to work on. README has the player's view, CHANGELOG the reasons. Checked in
 app on the library copy with simulated MIDI: on-time hits read on time at 70 and 80% and pass
 at 50%, hits sent 60ms early read 58-60ms early, it sped up and eased off as designed, all 43 songs open,
 re-adding the 19 `.sng` files took 29s and changed no song's sync. Fixed notes undo and
-restore exactly. 243 tests. Build: `release/practice/`. Commits are local, not pushed.
+restore exactly. 243 tests. Build: `release/practice/`.
 
 **Not verified:** a real kit, above all in Practice; how any sync or slowed loop SOUNDS; the
 newest build on the real library. The separator itself ran on all 55 test songs.
