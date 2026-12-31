@@ -82,18 +82,18 @@ describe("slowDown", () => {
 
   it("doesn't let cymbal wash repeat itself at half speed", () => {
     const wash = [noise(2 * RATE, 3), noise(2 * RATE, 4)];
-    const [slow, right] = slowDown(wash, RATE, 0.5);
+    const [slow, right] = slowDown({ drums: wash }, RATE, 0.5);
     expect(slow.length).toBe(4 * RATE);
     expect(repeats(stretch(wash, RATE, 0.5, [])[0])).toBeGreaterThan(0.5);
     expect(repeats(slow)).toBeLessThan(0.25);
     for (const c of [slow, right]) expect(loudness(c) / loudness(wash[0])).toBeCloseTo(1, 0);
   });
 
-  it("holds a chord at the same pitch and loudness", () => {
+  it.each(["band", "mix"] as const)("holds a chord at the same pitch and loudness (%s)", (part) => {
     const chord = Float32Array.from({ length: 3 * RATE }, (_, i) =>
       [440, 554.4, 659.3].reduce((sum, hz) => sum + 0.2 * Math.sin((2 * Math.PI * hz * i) / RATE), 0),
     );
-    const [slow] = slowDown([chord, chord], RATE, 0.5);
+    const [slow] = slowDown({ [part]: [chord, chord] }, RATE, 0.5);
     const strength = (hz: number): number => {
       let [c, s] = [0, 0];
       for (let i = 2 * RATE; i < 4 * RATE; i++) {
@@ -106,11 +106,13 @@ describe("slowDown", () => {
     for (const hz of [430, 450, 220]) expect(strength(hz)).toBeLessThan(0.02);
   });
 
-  it("keeps hits on time and sharp under a held chord", () => {
+  it.each(["apart", "mixed"])("keeps hits on time and sharp under a held chord (%s)", (how) => {
     const times = [0.5, 1, 1.25, 1.5, 2.2, 3];
     const drums = hits(times, 4);
-    const x = drums.map((v, i) => v + 0.05 * Math.sin((2 * Math.PI * 330 * i) / RATE));
-    const [slow] = slowDown([x, x], RATE, 0.5);
+    const chord = drums.map((_, i) => 0.05 * Math.sin((2 * Math.PI * 330 * i) / RATE));
+    const mix = drums.map((v, i) => v + chord[i]);
+    const sound = how === "mixed" ? { mix: [mix, mix] } : { drums: [drums, drums], band: [chord, chord] };
+    const [slow] = slowDown(sound, RATE, 0.5);
     for (const t of times) {
       expect(Math.abs(firstLoud(slow, t * 2 - 0.05) - firstLoud(drums, t - 0.02) * 2)).toBeLessThan(0.005);
     }
@@ -121,7 +123,7 @@ describe("renderLoop", () => {
   it("puts each drum exactly where the notes say it is", () => {
     const drums = [{ audioTime: 11.5, drumType: "snare" as const, midiNote: 38, velocity: 127 }];
     const silence = [0, 1].map(() => new Float32Array(1));
-    const [left] = renderLoop(silence, RATE, { ...spec, drums });
+    const [left] = renderLoop({ mix: silence }, RATE, { ...spec, drums });
     const at = left.findIndex((v) => v !== 0) / RATE;
     expect(toLoopTime(11.5, spec)).toBe(7);
     expect(Math.abs(at - 7)).toBeLessThan(0.0005);

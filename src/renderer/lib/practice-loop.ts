@@ -13,7 +13,7 @@ import type { DrumType } from "../../shared/types.js";
 import { drumVoice } from "./drum-voices.js";
 import type { ChartedNote, PlayNote } from "./play-notes.js";
 import { notesIn, type Beats } from "./song-map.js";
-import { slowDown } from "./slow-down.js";
+import { slowDown, type Sound } from "./slow-down.js";
 
 export interface LoopDrum {
   /** Seconds in the recording. */
@@ -140,11 +140,11 @@ export function cut(channels: Float32Array[], rate: number, from: number, to: nu
   });
 }
 
-/** @param recording Exactly the stretch `loopSpan` asks for, two channels. */
-export function renderLoop(recording: Float32Array[], rate: number, spec: LoopSpec): Float32Array[] {
+/** @param recording Exactly the stretch `loopSpan` asks for. */
+export function renderLoop(recording: Sound, rate: number, spec: LoopSpec): Float32Array[] {
   const span = loopSpan(spec);
   const length = Math.round(((span.to - span.from) / spec.speed) * rate);
-  let out = recording.map(() => new Float32Array(length));
+  let out = [new Float32Array(length), new Float32Array(length)];
 
   if (spec.music > 0) {
     const slowed = slowDown(recording, rate, spec.speed);

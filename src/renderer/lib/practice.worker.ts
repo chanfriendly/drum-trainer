@@ -2,9 +2,10 @@
 
 import { encodeWav } from "./wav.js";
 import { renderLoop, type LoopSpec } from "./practice-loop.js";
+import type { Sound } from "./slow-down.js";
 
 export interface LoopJob {
-  recording: Float32Array[];
+  recording: Sound;
   rate: number;
   spec: LoopSpec;
 }

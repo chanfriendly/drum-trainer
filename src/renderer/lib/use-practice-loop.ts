@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { PRACTICE_RATE, type PracticeAudio } from "./audio.js";
 import { cut, loopSpan, type LoopSpec } from "./practice-loop.js";
 import type { LoopJob } from "./practice.worker.js";
+import { minus, type Sound } from "./slow-down.js";
 
 /** What of the recording to play. "drums" is what's left when the band is taken out. */
 export type Music = "full" | "band" | "drums" | "off";
@@ -52,11 +53,13 @@ function render(
 ): Promise<Blob | null> {
   const { from, to } = loopSpan(spec);
   const piece = (channels: Float32Array[]): Float32Array[] => cut(channels, PRACTICE_RATE, from, to);
-  const recording = piece(music === "band" && audio.band ? audio.band : audio.full);
-  if (music === "drums" && audio.band) {
-    piece(audio.band).forEach((band, c) => {
-      for (let i = 0; i < band.length; i++) recording[c][i] -= band[i];
-    });
+  // Apart wherever we can: drums and band each slow down better on their own.
+  const recording: Sound = {};
+  const band = audio.band && piece(audio.band);
+  if (!band) recording.mix = piece(audio.full);
+  else {
+    if (music !== "band") recording.drums = minus(piece(audio.full), band);
+    if (music !== "drums") recording.band = band;
   }
   const job: LoopJob = { recording, rate: PRACTICE_RATE, spec };
   return new Promise((resolve, reject) => {
@@ -71,7 +74,7 @@ function render(
       worker.terminate();
       reject(new Error(`Couldn't make the loop. (${event.message || "worker did not start"})`));
     };
-    worker.postMessage(job, recording.map((c) => c.buffer));
+    worker.postMessage(job, Object.values(recording).flat().map((c: Float32Array) => c.buffer));
   });
 }
 

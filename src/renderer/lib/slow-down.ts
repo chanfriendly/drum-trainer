@@ -13,6 +13,10 @@
  *   attacks  drum hits, consonants. Copied straight across at their real speed.
  *   noise    cymbal wash, breath, rattle. Fresh noise of the same color and loudness.
  *
+ * All four are for DRUMS ALONE. A distorted guitar passes for noise and hits more than for
+ * notes, and came back as a rough imitation of itself. So the band is only lows and ringing,
+ * and drums and band are slowed apart whenever the song has them apart.
+ *
  * Splitting into ringing, attacks and noise follows Fierro and Välimäki, "Enhanced Fuzzy
  * Decomposition of Sound Into Sines, Transients, and Noise" (2023).
  */
@@ -27,13 +31,53 @@ const GENTLE = 0.7;
 const LOWS_HZ = 260;
 /** Long enough to tell one note from the next; short enough to catch an attack. */
 const TONE_SIZE = 4096;
+/** Half that for a whole band: a longer one smears strumming and words. */
+const BAND_SIZE = 2048;
 const ATTACK_SIZE = 512;
 const NOISE_SIZE = 1024;
 
-/** @param channels Two, the same length. Both come back `length / speed` long. */
-export function slowDown(channels: Float32Array[], rate: number, speed: number): Float32Array[] {
-  if (speed >= GENTLE) return stretch(channels, rate, speed, findHits(channels, rate));
+/** What there is to hear: any of these, each two channels of the same length. */
+export interface Sound {
+  drums?: Float32Array[];
+  band?: Float32Array[];
+  /** Drums and band together, when the song doesn't have them apart. */
+  mix?: Float32Array[];
+}
 
+/** @returns Everything in `sound` as one recording, `length / speed` long. */
+export function slowDown(sound: Sound, rate: number, speed: number): Float32Array[] {
+  if (speed >= GENTLE) {
+    const whole = together([sound.drums, sound.band, sound.mix]);
+    return stretch(whole, rate, speed, findHits(whole, rate));
+  }
+  return together([
+    sound.drums && slowDrums(sound.drums, rate, speed),
+    sound.band && slowBand(sound.band, rate, speed),
+    sound.mix && slowMix(sound.mix, rate, speed),
+  ]);
+}
+
+function slowBand(channels: Float32Array[], rate: number, speed: number): Float32Array[] {
+  const lows = channels.map((c) => smooth(c, rate / LOWS_HZ));
+  const highs = minus(channels, lows);
+  const out = stretch(lows, rate, speed, findHits(highs, rate));
+  addHeld(out, highs, speed, 1, BAND_SIZE);
+  return out;
+}
+
+/** The hits go across whole, and the rest as if it were a band. */
+function slowMix(channels: Float32Array[], rate: number, speed: number): Float32Array[] {
+  const lows = channels.map((c) => smooth(c, rate / LOWS_HZ));
+  const highs = minus(channels, lows);
+  const unsteady = minus(highs, pickOut(highs, rate, TONE_SIZE, "steady", 0.7, 0.8));
+  const attacks = pickOut(unsteady, rate, ATTACK_SIZE, "sudden", 0.45, 0.6);
+  const hits = findHits(attacks, rate);
+  const out = together([stretch(lows, rate, speed, hits), stretch(attacks, rate, speed, hits)]);
+  addHeld(out, minus(highs, attacks), speed, 1, BAND_SIZE);
+  return out;
+}
+
+function slowDrums(channels: Float32Array[], rate: number, speed: number): Float32Array[] {
   const lows = channels.map((c) => smooth(c, rate / LOWS_HZ));
   const highs = minus(channels, lows);
   const ringing = pickOut(highs, rate, TONE_SIZE, "steady", 0.7, 0.8);
@@ -42,14 +86,13 @@ export function slowDown(channels: Float32Array[], rate: number, speed: number):
   const noise = minus(unsteady, attacks);
 
   // What was one sound in step is now two that aren't, and those add up quieter.
-  const together = energy(minus(highs, attacks));
-  const level = Math.sqrt(together / Math.max(1e-9, energy(ringing) + energy(noise)));
+  const before = energy(minus(highs, attacks));
+  const level = Math.sqrt(before / Math.max(1e-9, energy(ringing) + energy(noise)));
 
   // Looked for among the attacks alone, hits a full mix would hide are found too.
   const hits = findHits(attacks, rate);
-  const out = stretch(lows, rate, speed, hits);
-  stretch(attacks, rate, speed, hits).forEach((c, i) => c.forEach((v, s) => (out[i][s] += v)));
-  addHeld(out, ringing, speed, level);
+  const out = together([stretch(lows, rate, speed, hits), stretch(attacks, rate, speed, hits)]);
+  addHeld(out, ringing, speed, level, TONE_SIZE);
   addNoise(out, noise, speed, level);
   return out;
 }
@@ -163,10 +206,9 @@ function middleOf9(
  * phase says exactly which, so it can be carried on across the wider gap. The bins around a
  * peak turn with it, or the tone would blur.
  */
-function addHeld(out: Float32Array[], x: Float32Array[], speed: number, gain: number): void {
-  const fft = new StereoFft(TONE_SIZE);
+function addHeld(out: Float32Array[], x: Float32Array[], speed: number, gain: number, size: number): void {
+  const fft = new StereoFft(size);
   const { re, im } = fft;
-  const size = TONE_SIZE;
   const hop = size / 4;
   const last = size / 2;
   const wasRe = new Float64Array(size);
@@ -240,7 +282,17 @@ function addNoise(out: Float32Array[], x: Float32Array[], speed: number, gain: n
   }
 }
 
-function minus(a: Float32Array[], b: Float32Array[]): Float32Array[] {
+function together(parts: (Float32Array[] | undefined)[]): Float32Array[] {
+  const [first, ...rest] = parts.filter((p) => p !== undefined);
+  if (rest.length === 0) return first;
+  return first.map((channel, c) => {
+    const out = channel.slice();
+    for (const part of rest) for (let i = 0; i < out.length; i++) out[i] += part[c][i];
+    return out;
+  });
+}
+
+export function minus(a: Float32Array[], b: Float32Array[]): Float32Array[] {
   return a.map((channel, c) => {
     const out = new Float32Array(channel.length);
     for (let i = 0; i < out.length; i++) out[i] = channel[i] - b[c][i];

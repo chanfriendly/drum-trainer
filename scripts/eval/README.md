@@ -76,6 +76,23 @@ measure 0.53-0.60, so that is about where it stops being heard. Drums alone at 5
   of its low attack.
 - `tests/practice-loop.test.ts` holds the same measure on noise, so this can't slip back.
 
+**Then the player heard that build:** drums alone good, the full Brianstorm rough. Repeating had
+missed it. What shows it is **roughness**: how hard the loudness of each pitch range (250-6300 Hz)
+shakes 25-130 times a second, against the recording. Four 10-second passages of Brianstorm, three
+of Date with the Night, all at 50%:
+
+| | Roughness, Brianstorm / Date | Attacks | Repeating |
+| --- | --- | --- | --- |
+| Whole mix taken apart (that build) | +1.0 / +1.0 dB | as recorded | 0.43 / 0.40 |
+| **Drums and band slowed apart (now)** | **-1.7 / -1.2 dB** | as recorded | 0.50 / 0.46 |
+| **No separate drums (now)** | **+0.2 / +0.2 dB** | up to 1 dB sharper | 0.50 / 0.46 |
+| `rubberband -3`, for reference | -1.7 / -1.4 dB | 3 dB softer | 0.47 / 0.40 |
+
+- **It doesn't rank the two songs as the player did** (+1.0 on both). What does is how much of the
+  band counts as ringing: 29-39% on Brianstorm, 27-73% on Date with the Night.
+- Holding everything, hits included, is smoothest of all (-2.8 dB) and costs 3.7 dB of attack.
+- A window of 2048 beats 4096 for a band by about 1 dB; twice the overlap adds nothing.
+
 ### Finding the beat from the notes: `npm run eval:beats -- <folder of .sng>`
 
 Practice cuts loops on bars. Game charts and most MIDIs say where those are; guessed charts
