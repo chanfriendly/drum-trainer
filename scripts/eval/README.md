@@ -54,6 +54,28 @@ as below: agreement of the chart's kicks and snares with the drum model's, withi
 - The small lag correction earns its place: R U Mine? goes from 83 to 94 with its 28ms.
 - **These charts are the best truth we have:** made by people, for that exact recording.
 
+### Slowed-down sound (2026-12-31)
+
+The player's ears: 70% sounds great, 50% "heavily artifacted" (Brianstorm, Date with the Night).
+What measures the same way is **repeating**: the highs of each 12ms, compared with what comes
+8-35ms later, on six 16-second passages. Lower is better; the recordings themselves are 0.36-0.50.
+
+| | Repeating at 50% | Attacks | Hits within 5ms |
+| --- | --- | --- | --- |
+| Slices only (before) | 0.63-0.69 | as recorded | 74-100% |
+| **Taken apart (now, below 70%)** | **0.41-0.55** | as recorded | 75-92% |
+| `rubberband -3`, for reference | 0.40-0.57 | 3-5 dB softer | 63-93% |
+
+(Five real songs; practice-groove is silent between hits and flatters everything.) Slices at 70%
+measure 0.53-0.60, so that is about where it stops being heard. Drums alone at 50% went from
+0.34-0.65 to 0.25-0.47.
+
+- **Don't judge a stretcher by how closely its spectrum matches the recording.** That prefers
+  slices, which are pieces of the recording, over methods that sound better.
+- **Lows are kept out of the vocoder, split at 260 Hz.** At 180 the kick on R U Mine? lost 8 dB
+  of its low attack.
+- `tests/practice-loop.test.ts` holds the same measure on noise, so this can't slip back.
+
 ### Finding the beat from the notes: `npm run eval:beats -- <folder of .sng>`
 
 Practice cuts loops on bars. Game charts and most MIDIs say where those are; guessed charts

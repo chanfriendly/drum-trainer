@@ -13,7 +13,7 @@ import type { DrumType } from "../../shared/types.js";
 import { drumVoice } from "./drum-voices.js";
 import type { ChartedNote, PlayNote } from "./play-notes.js";
 import { notesIn, type Beats } from "./song-map.js";
-import { findHits, stretch } from "./stretch.js";
+import { slowDown } from "./slow-down.js";
 
 export interface LoopDrum {
   /** Seconds in the recording. */
@@ -147,7 +147,7 @@ export function renderLoop(recording: Float32Array[], rate: number, spec: LoopSp
   let out = recording.map(() => new Float32Array(length));
 
   if (spec.music > 0) {
-    const slowed = stretch(recording, rate, spec.speed, findHits(recording, rate));
+    const slowed = slowDown(recording, rate, spec.speed);
     const leadIn = Math.max(1, toLoopTime(spec.from, spec) * rate);
     const fadeOut = 0.1 * rate;
     out = slowed.map((c) => {

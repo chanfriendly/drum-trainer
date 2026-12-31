@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { subtractStem } from "../src/renderer/lib/backing.js";
 import { cut, planLoop, renderLoop, toLoopTime, type LoopSpec } from "../src/renderer/lib/practice-loop.js";
+import { slowDown } from "../src/renderer/lib/slow-down.js";
 import { stretch } from "../src/renderer/lib/stretch.js";
 
 const RATE = 44100;
@@ -54,6 +55,65 @@ describe("stretch", () => {
     let crossings = 0;
     for (let i = RATE; i < 2 * RATE; i++) if (y[i - 1] < 0 && y[i] >= 0) crossings++;
     expect(Math.abs(crossings - 440)).toBeLessThan(6);
+  });
+});
+
+describe("slowDown", () => {
+  const loudness = (x: Float32Array): number => Math.sqrt(x.reduce((a, v) => a + v * v, 0) / x.length);
+  /** How closely the sound matches itself 8-35ms later, over many moments. 1 is an exact repeat. */
+  const repeats = (x: Float32Array): number => {
+    const size = Math.round(0.012 * RATE);
+    const starts = Array.from({ length: 20 }, (_, i) => Math.round((0.5 + i * 0.137) * RATE));
+    const each = starts.map((at) => {
+      let most = 0;
+      for (let lag = Math.round(0.008 * RATE); lag < 0.035 * RATE; lag++) {
+        let [ab, aa, bb] = [0, 0, 0];
+        for (let i = at; i < at + size; i++) {
+          ab += x[i] * x[i + lag];
+          aa += x[i] ** 2;
+          bb += x[i + lag] ** 2;
+        }
+        most = Math.max(most, ab / Math.sqrt(aa * bb));
+      }
+      return most;
+    });
+    return each.reduce((sum, v) => sum + v, 0) / each.length;
+  };
+
+  it("doesn't let cymbal wash repeat itself at half speed", () => {
+    const wash = [noise(2 * RATE, 3), noise(2 * RATE, 4)];
+    const [slow, right] = slowDown(wash, RATE, 0.5);
+    expect(slow.length).toBe(4 * RATE);
+    expect(repeats(stretch(wash, RATE, 0.5, [])[0])).toBeGreaterThan(0.5);
+    expect(repeats(slow)).toBeLessThan(0.25);
+    for (const c of [slow, right]) expect(loudness(c) / loudness(wash[0])).toBeCloseTo(1, 0);
+  });
+
+  it("holds a chord at the same pitch and loudness", () => {
+    const chord = Float32Array.from({ length: 3 * RATE }, (_, i) =>
+      [440, 554.4, 659.3].reduce((sum, hz) => sum + 0.2 * Math.sin((2 * Math.PI * hz * i) / RATE), 0),
+    );
+    const [slow] = slowDown([chord, chord], RATE, 0.5);
+    const strength = (hz: number): number => {
+      let [c, s] = [0, 0];
+      for (let i = 2 * RATE; i < 4 * RATE; i++) {
+        c += slow[i] * Math.cos((2 * Math.PI * hz * i) / RATE);
+        s += slow[i] * Math.sin((2 * Math.PI * hz * i) / RATE);
+      }
+      return Math.hypot(c, s) / RATE;
+    };
+    for (const hz of [440, 554.4, 659.3]) expect(strength(hz)).toBeGreaterThan(0.17);
+    for (const hz of [430, 450, 220]) expect(strength(hz)).toBeLessThan(0.02);
+  });
+
+  it("keeps hits on time and sharp under a held chord", () => {
+    const times = [0.5, 1, 1.25, 1.5, 2.2, 3];
+    const drums = hits(times, 4);
+    const x = drums.map((v, i) => v + 0.05 * Math.sin((2 * Math.PI * 330 * i) / RATE));
+    const [slow] = slowDown([x, x], RATE, 0.5);
+    for (const t of times) {
+      expect(Math.abs(firstLoud(slow, t * 2 - 0.05) - firstLoud(drums, t - 0.02) * 2)).toBeLessThan(0.005);
+    }
   });
 });
 
