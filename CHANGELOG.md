@@ -5,6 +5,30 @@ Most recent first.
 
 ---
 
+### 2026-12-31: drums and band slowed separately
+
+The player on the build below: "Drums only" sounds good at 50%; the full recording is rough on
+Brianstorm, more manageable on Date with the Night.
+
+**Decided**
+
+- **Below 70%, drums and band are slowed apart and then mixed**, whenever the song has them apart.
+  Drums keep the four-part method the player approved (output identical to the sample). The band
+  is only lows and ringing, so guitars are never treated as hits or noise.
+- **A song without separate drums** keeps its hits sharp and holds everything else. Better than
+  before, not as good as having the drums apart.
+- It costs waiting: the first start of a part at 50% takes 2-3 seconds, up from 1-2.
+
+**Discovered**
+
+- **Distorted guitar doesn't look like notes.** Only 29-39% of Brianstorm's band (300-5000 Hz)
+  counted as ringing, so the rest was chopped like drums or swapped for fresh noise. Two of the
+  three Date with the Night passages were 61-73%.
+- **"Repeating" was the wrong thing to trust alone.** It said the build below was cleaner than the
+  70% the player liked. It can't hear a guitar turned into noise. Measures: `scripts/eval/README.md`.
+
+---
+
 ### 2026-12-31: half speed stops sounding metallic, and drums only
 
 The player on the first Practice build: great at 70%, heavily artifacted at 50%.

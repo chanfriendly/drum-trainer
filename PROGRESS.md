@@ -79,12 +79,12 @@ at 50%, hits sent 60ms early read 58-60ms early, it sped up and eased off as des
 re-adding the 19 `.sng` files took 29s and changed no song's sync. Fixed notes undo and
 restore exactly. 243 tests. Build: `release/practice/`.
 
-**Heard by the player, 2026-12-31:** Practice at 70% sounds great; 50% was heavily artifacted.
-Half speed was rebuilt and "Drums only" added the same day (CHANGELOG). By measurement 50% is now
-cleaner than the 70% they liked. Checked in the packaged app on the library copy. 246 tests.
-Build: `release/slow-sound/`.
+**Heard by the player, 2026-12-31:** Practice at 70% sounds great. At 50%, "Drums only" sounds good;
+the full recording was rough on Brianstorm and manageable on Date with the Night. Drums and band
+are now slowed separately (CHANGELOG). Checked in the packaged app on the library copy. 248 tests.
+Build: `release/smooth-band/`.
 
-**Not verified:** how the new half speed SOUNDS; whether timing and "Got it" feel right on the
+**Not verified:** how the full recording at 50% SOUNDS now; whether timing and "Got it" feel right on the
 kit; how any sync sounds. The separator itself ran on all 55 test songs.
 
 ### Read this before touching timing or imports
@@ -299,13 +299,13 @@ Don't merge that branch; it would bring back a second sync engine.
 Prioritised. The top item is the real project now.
 
 1. **Try Practice, then line up and listen again (needs the player).** Open
-   `release/slow-sound/mac-arm64/Drum Trainer.app`, which uses the real library. Songs
+   `release/smooth-band/mac-arm64/Drum Trainer.app`, which uses the real library. Songs
    already saved keep their old sync until **Line it up** is pressed on their Sync screen.
    Low click is kick, high is snare. Save if it sounds right, or Cancel to keep what's there.
    - [ ] Drop the last 7 `.sng` files on it: Montauk, The Walking Wounded, Dancing Mad, I Believe,
          All These Things, Date with the Night, Maps. The other 12 were done on 2026-12-31.
-   - [ ] Brianstorm and Date with the Night at 50% again, as the recording and as "Drums only".
-         Brianstorm needs "Separate the drums" first.
+   - [x] "Drums only" at 50% sounds good on Brianstorm and Date with the Night (2026-12-31).
+   - [ ] Brianstorm at 50% as "Recording" once more, in the new build.
    - [ ] On the kit: does the crash start it? Does "Got it" come too soon, or never?
          (`isClean` in `coach.ts`)
    - [ ] Fix notes: does comparing the real drums with the chart settle which drum is right?
