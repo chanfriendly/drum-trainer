@@ -1,7 +1,7 @@
 # Progress
 
 > Read this before doing anything else. Update it before you stop.
-> Last updated: 2026-12-30
+> Last updated: 2026-12-31
 
 ## Current status
 
@@ -79,8 +79,13 @@ at 50%, hits sent 60ms early read 58-60ms early, it sped up and eased off as des
 re-adding the 19 `.sng` files took 29s and changed no song's sync. Fixed notes undo and
 restore exactly. 243 tests. Build: `release/practice/`.
 
-**Not verified:** a real kit, above all in Practice; how any sync or slowed loop SOUNDS; the
-newest build on the real library. The separator itself ran on all 55 test songs.
+**Heard by the player, 2026-12-31:** Practice at 70% sounds great; 50% was heavily artifacted.
+Half speed was rebuilt and "Drums only" added the same day (CHANGELOG). By measurement 50% is now
+cleaner than the 70% they liked. Checked in the packaged app on the library copy. 246 tests.
+Build: `release/slow-sound/`.
+
+**Not verified:** how the new half speed SOUNDS; whether timing and "Got it" feel right on the
+kit; how any sync sounds. The separator itself ran on all 55 test songs.
 
 ### Read this before touching timing or imports
 
@@ -294,15 +299,17 @@ Don't merge that branch; it would bring back a second sync engine.
 Prioritised. The top item is the real project now.
 
 1. **Try Practice, then line up and listen again (needs the player).** Open
-   `release/practice/mac-arm64/Drum Trainer.app`, which uses the real library. Songs
+   `release/slow-sound/mac-arm64/Drum Trainer.app`, which uses the real library. Songs
    already saved keep their old sync until **Line it up** is pressed on their Sync screen.
    Low click is kick, high is snare. Save if it sounds right, or Cancel to keep what's there.
-   - [ ] Drop the 19 `.sng` files on it once more: that adds their albums, covers, section
-         names and, for nine, a version without drums.
-   - [ ] Practice one part of one song on the kit. Is half speed pleasant to play to? Does the
-         crash start it? Does "Got it" come too soon, or never? (`isClean` in `coach.ts`)
+   - [ ] Drop the last 7 `.sng` files on it: Montauk, The Walking Wounded, Dancing Mad, I Believe,
+         All These Things, Date with the Night, Maps. The other 12 were done on 2026-12-31.
+   - [ ] Brianstorm and Date with the Night at 50% again, as the recording and as "Drums only".
+         Brianstorm needs "Separate the drums" first.
+   - [ ] On the kit: does the crash start it? Does "Got it" come too soon, or never?
+         (`isClean` in `coach.ts`)
    - [ ] Fix notes: does comparing the real drums with the chart settle which drum is right?
-   - [ ] Delete the second Montauk (the one still without a cover).
+   - [x] Second Montauk deleted by the player, 2026-12-31.
    - [ ] Any two `.sng` songs on the kit: is the timing right, and are the right pads asked for?
    - [ ] Dancing Mad at 3:20 and 4:00: the only game song the drum model disagrees with.
    - [ ] Bohemian Rhapsody: find it as a `.sng`; this MIDI can't follow the opera section.

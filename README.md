@@ -144,9 +144,10 @@ went worst. Click a part of the song along the top, drag across several, or pull
 | **Fix notes** | See below. |
 
 - **Turn off the pads you aren't working on.** The app plays them for you.
-- **"No drums"** is the recording without its drummer. Songs that came with separate drums,
-  or had them separated for syncing, have it already. Others offer to take them out, which
-  takes about a minute and needs the setup for guessing charts.
+- **"No drums"** is the recording without its drummer, and **"Drums only"** is the drummer
+  without the band, for when slow vocals get in the way. Songs that came with separate drums,
+  or had them separated for syncing, have both already. Others offer to **Separate the drums**,
+  which takes about a minute and needs the setup for guessing charts.
 - **"Got it"** means nine notes in ten, two thirds of them in time, twice in a row.
 - From the drum stool: **hit your crash to start**. At the keyboard: Space starts and stops,
   the arrows change part and speed.

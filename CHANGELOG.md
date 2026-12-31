@@ -5,6 +5,31 @@ Most recent first.
 
 ---
 
+### 2026-12-31: half speed stops sounding metallic, and drums only
+
+The player on the first Practice build: great at 70%, heavily artifacted at 50%.
+
+**Decided**
+
+- **Below 70% the sound is taken apart first** (`slow-down.ts`): lows, ringing notes, attacks and
+  noise, each slowed its own way. Slices alone lay every moment down twice at half speed, 20ms
+  apart. Measurements: `scripts/eval/README.md`.
+- **70% and up is untouched.** The player's ears had already passed it, and it is ten times faster.
+  Below that, the first start of a part takes 1-2 seconds.
+- **Written here, not a library.** The best one (Rubber Band) is GPL and this repo is MIT, and it
+  softens attacks, which is the one thing a drummer needs kept.
+- **"Drums only"** joins "No drums": the player asked for it, for when slow vocals distract.
+
+**Discovered**
+
+- **The first guess was wrong.** Copying hits straight across does squeeze the stretching into the
+  gaps, but only from 2x to 2.3x. Measure before fixing.
+- **A build replaced the files of an app the player had open.** macOS `sed` has no `\b`, so a
+  changed output folder silently wasn't. The earlier version was rebuilt and put back. Rule added
+  to CLAUDE.md.
+
+---
+
 ### 2026-12-30: Practice
 
 Built after a review of what other drum trainers offer. Every serious one can loop, slow down

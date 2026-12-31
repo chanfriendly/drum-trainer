@@ -40,6 +40,10 @@ artifacts. A transcriber scoring 51% on it scored 8.7% on real separated drums.
 Never report a result measured only on practice-groove as if it generalises;
 check a real recording too. See `scripts/eval/README.md`.
 
+**Never build into a folder whose app may be running.** Electron reads its own files as it
+goes, so replacing them breaks the open copy. Check `pgrep -fl "Drum Trainer.app"`, and give
+each build for the player its own `release/<name>/`.
+
 There is no lint script yet — ESLint is not set up. Don't advertise commands
 that don't run; add it and this line changes.
 
@@ -159,7 +163,8 @@ src/
       judge.ts, highway.ts  # judging and the lanes, shared by Play and Practice
       song-map.ts           # a song's bars and parts in the recording's time; finds the beat if need be
       practice-loop.ts      # one practice loop as finished audio (made in practice.worker.ts)
-      stretch.ts            # slowing down without changing pitch or moving a drum hit
+      slow-down.ts          # slowing down without changing pitch; takes the sound apart below 70%
+      stretch.ts, fft.ts    # what it is built on: slices that never move a drum hit, and a transform
       backing.ts            # the recording minus its drum stem
       drum-voices.ts        # the app's own drum sounds
       use-practice-loop.ts  # plays loops through an <audio> element
